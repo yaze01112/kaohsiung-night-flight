@@ -1,0 +1,128 @@
+// 鏡頭路徑：CatmullRomCurve3 決定「走哪裡」，時間關鍵格決定「多快」。
+// 全部預先算成 120Hz 的表，所以任何時間點都可重現，拖曳時間軸與錄影結果一致。
+import * as THREE from 'three';
+
+export const DURATION = 40;
+export const RIVER_HALF = 24;
+export const MOUTH_Z = -604;
+export const BRIDGE_Z = -440;
+export const TOWER = new THREE.Vector3(-190, 0, -430);
+export const WHEEL = new THREE.Vector3(-560, 0, -560);
+export const MUSIC = new THREE.Vector3(-95, 0, -730);
+
+const sstep = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+export const riverX = (z) => 26 * Math.sin(z / 118) * sstep(-610, -470, z);
+export const riverAngle = (z) => Math.atan((riverX(z + 1) - riverX(z - 1)) / 2);
+
+const WAYPOINTS = [
+  // [相對河心 x, y, z]
+  [0, 3.4, 60], [2, 3.0, 0], [-3, 2.8, -60], [-5, 2.9, -120], [2, 3.0, -180],
+  [6, 3.4, -250], [2, 4.2, -320], [-1, 3.6, -385], [0, 3.1, BRIDGE_Z], [1, 3.6, -495],
+  [4, 5.0, -550], [8, 6.5, -610], [16, 8.5, -690], [12, 12, -780], [-22, 22, -870],
+  [-92, 46, -970], [-185, 80, -1075], [-262, 108, -1155], [-300, 118, -1200],
+].map(([dx, y, z]) => new THREE.Vector3(riverX(z) + dx, y, z));
+
+export const curve = new THREE.CatmullRomCurve3(WAYPOINTS, false, 'centripetal');
+curve.arcLengthDivisions = 1500;
+
+// 單調三次內插（Fritsch–Carlson）：平滑且不會倒退
+function track(keys) {
+  const n = keys.length;
+  const d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d.push((keys[i + 1][1] - keys[i][1]) / (keys[i + 1][0] - keys[i][0]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
+  return (t) => {
+    if (t <= keys[0][0]) return keys[0][1];
+    if (t >= keys[n - 1][0]) return keys[n - 1][1];
+    let i = 0;
+    while (t > keys[i + 1][0]) i++;
+    const h = keys[i + 1][0] - keys[i][0], s = (t - keys[i][0]) / h, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * keys[i][1] + (s3 - 2 * s2 + s) * h * m[i]
+      + (-2 * s3 + 3 * s2) * keys[i + 1][1] + (s3 - s2) * h * m[i + 1];
+  };
+}
+
+const uAtZ = (z) => {
+  let lo = 0, hi = 1; // z 沿路徑單調遞減
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (curve.getPointAt(mid).z > z) lo = mid; else hi = mid;
+  }
+  return lo;
+};
+
+// 節奏：悠緩起步 → 河段加速 → 穿橋最快 → 出海放慢 → 拉升 → 收尾幾乎懸停
+const progress = track([
+  [0, uAtZ(55)], [5, uAtZ(-22)], [10, uAtZ(-150)], [13.5, uAtZ(-285)], [16, uAtZ(-432)],
+  [18, uAtZ(-536)], [20, uAtZ(-606)], [24, uAtZ(-708)], [28, uAtZ(-820)], [31, uAtZ(-930)],
+  [34.5, uAtZ(-1080)], [37.5, uAtZ(-1172)], [40, 1],
+]);
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const ahead = (t, dt, y) => { const p = curve.getPointAt(progress(t + dt)); p.y = y; return p; };
+const lookKeys = [];
+for (let t = 0; t <= 18; t += 1) lookKeys.push([t, ahead(t, 1.6, t > 13 && t < 16 ? 7 : 5.5)]);
+lookKeys.push(
+  [20, V(-20, 16, -760)], [22, V(-66, 22, -760)], [24, V(-92, 27, -735)], [26, V(-135, 28, -742)],
+  [28.5, V(-250, 34, -705)], [31, V(-255, 50, -590)], [33.5, V(-215, 85, -470)],
+  [36, V(TOWER.x, 112, TOWER.z)], [40, V(TOWER.x, 92, TOWER.z)],
+);
+
+const HZ = 120, N = DURATION * HZ + 1, F = 7; // x y z yaw pitch roll fov
+const table = new Float32Array(N * F);
+(function build() {
+  const yawK = [], pitchK = [];
+  let prev = 0;
+  for (const [t, target] of lookKeys) {
+    const d = target.clone().sub(curve.getPointAt(progress(t)));
+    let yaw = Math.atan2(-d.x, -d.z);
+    while (yaw - prev > Math.PI) yaw -= 2 * Math.PI;
+    while (yaw - prev < -Math.PI) yaw += 2 * Math.PI;
+    prev = yaw;
+    yawK.push([t, yaw]);
+    pitchK.push([t, Math.atan2(d.y, Math.hypot(d.x, d.z))]);
+  }
+  const yawT = track(yawK), pitchT = track(pitchK);
+  const fovT = track([[0, 60], [10, 63], [16, 76], [20, 66], [26, 58], [33, 54], [40, 47]]);
+  const shakeT = track([[0, 0.75], [10, 0.9], [16, 1.7], [20, 1], [30, 0.6], [36, 0.28], [40, 0.16]]);
+  // 慣性：視線以高斯視窗平均，略帶延遲
+  const smooth = (f, t, lag) => {
+    let s = 0, w = 0;
+    for (let k = -6; k <= 6; k++) { const g = Math.exp(-k * k / 12); s += g * f(t - lag + k * 0.14); w += g; }
+    return s / w;
+  };
+  for (let i = 0; i < N; i++) {
+    const t = i / HZ, p = curve.getPointAt(progress(t)), a = shakeT(t);
+    const yaw = smooth(yawT, t, 0.18), rate = (smooth(yawT, t + 0.15, 0) - smooth(yawT, t - 0.25, 0)) / 0.4;
+    const s = Math.sin;
+    table.set([
+      p.x + a * (0.10 * s(t * 1.7) + 0.05 * s(t * 3.9 + 1.2)),
+      p.y + a * (0.09 * s(t * 2.1 + 0.6) + 0.035 * s(t * 5.3)),
+      p.z,
+      yaw + a * (0.0045 * s(t * 2.3 + 2) + 0.002 * s(t * 6.1) + 0.0007 * s(t * 17.3)),
+      smooth(pitchT, t, 0.12) + a * (0.004 * s(t * 1.9) + 0.0018 * s(t * 7.3 + 1) + 0.0007 * s(t * 19.1)),
+      THREE.MathUtils.clamp(rate * 0.42, -0.24, 0.24) + a * (0.006 * s(t * 1.3 + 0.4) + 0.002 * s(t * 4.7)),
+      fovT(t),
+    ], i * F);
+  }
+})();
+
+const e = new THREE.Euler(0, 0, 0, 'YXZ');
+export function applyCamera(camera, t) {
+  const x = THREE.MathUtils.clamp(t, 0, DURATION) * HZ;
+  const i = Math.min(N - 2, Math.floor(x)), f = x - i, a = i * F, b = a + F;
+  const g = (k) => table[a + k] + (table[b + k] - table[a + k]) * f;
+  camera.position.set(g(0), g(1), g(2));
+  e.set(g(4), g(3), g(5));
+  camera.quaternion.setFromEuler(e);
+  camera.fov = g(6);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+}
+
+export const focusAt = track([[0, 38], [12, 60], [15, 45], [17, 70], [21, 130], [25, 105], [29, 220], [34, 640], [40, 760]]);
+export const blurAt = track([[0, 0.55], [16, 0.6], [24, 0.6], [31, 0.4], [36, 0.18], [40, 0.12]]);
