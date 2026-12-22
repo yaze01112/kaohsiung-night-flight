@@ -2,139 +2,8 @@ import * as THREE from 'three';
 import { ATMOS, uni, propMaterial, pointMaterial } from './glsl.js';
 import { Builder, PointCloud, rng } from './builder.js';
 import { Buildings } from './city.js';
-import { BRIDGE_Z, MOUTH_Z, MUSIC, TOWER, WHEEL, RIVER_HALF, riverX, riverAngle } from './path.js';
-
-// ---------- 流行音樂中心：兩座蜂巢塔、波浪屋頂、鯨魚群 ----------
-const hexMaterial = () => new THREE.ShaderMaterial({
-  uniforms: uni(), side: THREE.DoubleSide,
-  vertexShader: `varying vec2 vUv; varying vec3 vN,vW; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: ATMOS + /* glsl */ `
-    varying vec2 vUv; varying vec3 vN,vW;
-    vec4 hex(vec2 p){ const vec2 r=vec2(1.,1.7320508); vec2 h=r*.5,a=mod(p,r)-h,b=mod(p-h,r)-h; vec2 g=dot(a,a)<dot(b,b)?a:b; vec2 q=abs(g); return vec4(.5-max(dot(q,r*.5),q.x),length(g),p-g); }
-    vec3 pal(float t){ vec3 c=mix(vec3(.05,.65,1.5),vec3(.85,.16,1.35),smoothstep(0.,.45,t)); c=mix(c,vec3(1.7,.30,.45),smoothstep(.4,.72,t)); return mix(c,vec3(1.7,.85,.22),smoothstep(.72,1.,t)); }
-    void main(){
-      vec4 h=hex(vUv); float fw=max(fwidth(vUv.x),fwidth(vUv.y));
-      float panel=smoothstep(.045-fw,.045+fw,h.x), inner=smoothstep(.12-fw,.12+fw,h.x);
-      float rnd=hash2(floor(h.zw*2.+.5));
-      float wave=.5+.5*sin(h.w*.28+h.z*.16-uTime*1.15);
-      float beat=pow(.5+.5*sin(h.w*.55-uTime*2.4+rnd*1.5),3.);
-      float on=.30+.55*wave+.9*beat*step(.35,rnd);
-      vec3 col=pal(clamp(wave*.75+rnd*.2+.05,0.,1.));
-      float sub=smoothstep(.0,.06+fw,abs(fract(vUv.y*4.)-.5)); // 面板內的百葉細線
-      float nearF=1.-smoothstep(.02,.09,fw);
-      vec3 V=normalize(cameraPosition-vW), n=normalize(vN); if(dot(n,V)<0.) n=-n;
-      float dead=step(rnd,.10);
-      vec3 c=col*on*.50*mix(.40,1.15,smoothstep(.5,.0,h.y))*mix(1.,.72+.28*sub,nearF)*mix(.62,1.,inner)*panel*(1.-dead*.85);
-      c+=vec3(.02,.024,.045)*(1.-panel);                                             // 骨架
-      c+=hazeColor(reflect(-V,n))*pow(1.-max(dot(n,V),0.),3.)*1.2*panel;               // 玻璃反光
-      c+=vec3(.012,.016,.035)*(.6+.4*n.y);
-      gl_FragColor=vec4(applyFog(c,vW),1.);
-    }`,
-});
-
-function hexTower(height, r0, lean, twist, cell) {
-  // 六角斷面放樣：腰身外鼓、往上收、整體傾斜
-  const S = 6, N = 16, pos = [], uv = [], ring = [];
-  for (let j = 0; j <= N; j++) {
-    const k = j / N, r = r0 * (0.72 + 0.42 * Math.sin(k * 2.5 + 0.25) - 0.28 * k), a0 = twist * k, row = [];
-    for (let i = 0; i <= S; i++) {
-      const a = a0 + (i / S) * Math.PI * 2;
-      row.push([Math.cos(a) * r + lean[0] * k * k, k * height + (j === N ? Math.cos(a) * r * 0.45 : 0), Math.sin(a) * r * 0.8 + lean[1] * k * k]);
-    }
-    ring.push(row);
-  }
-  const u = (i) => Math.round((r0 * 6.4) / cell / 2) * 2 * i / S; // 六角格繞一圈接得起來
-  for (let j = 0; j < N; j++) for (let i = 0; i < S; i++) {
-    const A = [ring[j][i], u(i), j], B = [ring[j][i + 1], u(i + 1), j], C = [ring[j + 1][i], u(i), j + 1], D = [ring[j + 1][i + 1], u(i + 1), j + 1];
-    for (const [p, uu, jj] of [A, C, B, B, C, D]) { pos.push(...p); uv.push(uu, (jj / N) * height / cell); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  g.userData.ring = ring;
-  return g;
-}
-
-function waveRoof(w, d, cell) {
-  const NX = 44, NZ = 10, pos = [], uv = [];
-  const f = (i, j) => {
-    const x = (i / NX - 0.5) * w, z = (j / NZ - 0.5) * d, k = i / NX;
-    const arch = 1 - Math.pow(Math.abs(j / NZ - 0.5) * 2, 2.4);
-    const y = 3 + arch * (8 + 5.5 * Math.sin(k * 9.4 + 0.5) + 7 * k) * Math.pow(Math.sin(Math.PI * Math.min(1, k * 0.97 + 0.03)), 0.45);
-    return [[x, y, z], [x / cell, z / cell]];
-  };
-  for (let i = 0; i < NX; i++) for (let j = 0; j < NZ; j++)
-    for (const [a, b] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) { const [p, t] = f(i + a, j + b); pos.push(...p); uv.push(...t); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  return g;
-}
-
-export function buildMusicCenter(scene, points) {
-  const G = new THREE.Group(), hex = hexMaterial();
-  G.position.copy(MUSIC);
-  const zShore = MOUTH_Z - MUSIC.z; // 岸邊在本地座標的 z
-  const b = new Builder(), stone = { color: [0.4, 0.38, 0.42] }, zEnd = -62;
-  const len = zShore - zEnd + 6, zc = (zShore + zEnd) / 2 + 3;
-  b.box(104, 3.4, len, 0, 0.1, zc, stone);
-  const led = { glow: [0.25, 0.75, 1.7] };
-  b.box(104.4, 0.16, 0.2, 0, 1.3, zEnd - 0.1, led);
-  for (const s of [-1, 1]) b.box(0.2, 0.16, len, s * 52.1, 1.3, zc, led);
-  // 玻璃大廳：立柱、樓板、室內光與人影
-  const R = rng(5);
-  b.box(64, 0.3, 18, -4, 5.1, 34, { color: [0.3, 0.3, 0.34] }).box(66, 0.5, 20, -4, 8.3, 34, { color: [0.16, 0.16, 0.2] });
-  for (let x = -36; x < 28; x += 4) for (const y of [3.4, 6.7]) { const k = 0.14 + R() * 0.4; b.box(3.7, 3, 0.1, x + 2, y, 24.2, { color: [0, 0, 0], glow: [k, k * 0.5, k * 0.18] }).box(3.7, 3, 0.1, x + 2, y, 43.8, { color: [0, 0, 0], glow: [k, k * 0.5, k * 0.18] }); }
-  for (let z = 25; z < 43; z += 3) for (const x of [-37, 29]) b.box(0.1, 6, 2.7, x, 5, z + 1.5, { color: [0, 0, 0], glow: [0.5, 0.26, 0.09] });
-  for (let x = -36; x <= 28; x += 4) for (const z of [23.9, 44.1]) b.box(0.22, 6.6, 0.3, x, 5.05, z, { color: [0.2, 0.2, 0.25] });
-  // 廣場鋪面燈線、階梯、行人
-  for (let x = -44; x <= 44; x += 8) b.box(0.10, 0.04, 82, x, 1.82, -19, { glow: [0.22, 0.13, 0.06] });
-  for (let k = 0; k < 4; k++) b.box(70 - k * 3, 0.28, 1.2, -4, 1.9 + k * 0.26, 18 + k * 1.2, { color: [0.45, 0.42, 0.42], glow: k === 0 ? [0.1, 0.05, 0.02] : [0, 0, 0] });
-  for (let i = 0; i < 90; i++) {
-    const x = -47 + R() * 94, z = -58 + R() * 72; if (Math.hypot(x - 20, z + 8) < 17 || Math.hypot(x + 14, z + 14) < 15) continue;
-    const col = [[0.5, 0.2, 0.16], [0.2, 0.26, 0.45], [0.5, 0.46, 0.4]][i % 3];
-    b.box(0.34, 0.8, 0.24, x, 2.2, z, { color: [0.08, 0.09, 0.14] }).box(0.44, 0.65, 0.28, x, 2.92, z, { color: col }).add(new THREE.OctahedronGeometry(0.16, 0), { pos: [x, 3.42, z], color: [0.5, 0.38, 0.3] });
-  }
-  for (const s of [-1, 1]) for (let z = -58; z < zShore - 3; z += 2) b.box(0.06, 1.1, 0.06, s * 51.4, 2.35, z);
-  for (let x = -51; x <= 51; x += 2) b.box(0.06, 1.1, 0.06, x, 2.35, zEnd + 0.7);
-  for (const y of [2.4, 2.9]) { b.box(103, 0.05, 0.05, 0, y, zEnd + 0.7); for (const s of [-1, 1]) b.box(0.05, 0.05, len, s * 51.4, y, zc); }
-  // 棕櫚
-  const palm = (x, z) => {
-    const h = 5.5 + R() * 2.5, lx = (R() - 0.5) * 0.9; b.rod([x, 1.8, z], [x + lx, 1.8 + h, z], 0.15, { color: [0.3, 0.23, 0.17] });
-    for (let k = 0; k < 9; k++) { const a = k / 9 * 6.28 + R(), c = Math.cos(a), d = Math.sin(a), y = 1.8 + h;
-      b.rod([x + lx, y, z], [x + lx + c * 1.3, y + 0.45, z + d * 1.3], 0.13, { color: [0.14, 0.28, 0.13] }).rod([x + lx + c * 1.3, y + 0.45, z + d * 1.3], [x + lx + c * 2.7, y - 0.55, z + d * 2.7], 0.09, { color: [0.16, 0.3, 0.13] }); }
-  };
-  for (let z = -50; z < 100; z += 13) { palm(46.5, z); palm(-46.5, z + 5); }
-  for (let x = -48; x <= 48; x += 12) { b.rod([x, 1.8, zEnd + 3], [x, 5, zEnd + 3], 0.08); points.add([x, 5.2, zEnd + 3], [1.3, 0.6, 0.2], 5); }
-  for (let z = zEnd + 14; z < zShore; z += 13) for (const s of [-1, 1]) { b.rod([s * 49, 1.8, z], [s * 49, 5, z], 0.08); points.add([s * 49, 5.2, z], [1.3, 0.6, 0.2], 5); }
-
-  const t1 = new THREE.Mesh(hexTower(74, 15, [9, -5], 0.5, 2.7), hex); t1.position.set(20, 1.8, -8);
-  const t2 = new THREE.Mesh(hexTower(55, 12.5, [-8, -4], -0.45, 2.7), hex); t2.position.set(-14, 1.8, -14);
-  // 稜線燈條：把六角斷面的折面勾出來
-  for (const t of [t1, t2]) {
-    const ring = t.geometry.userData.ring, o = t.position;
-    const P = (p, k = 1) => [o.x + p[0] * k, o.y + p[1], o.z + p[2] * k];
-    for (let i = 0; i < 6; i++) for (let j = 0; j < 16; j++) b.rod(P(ring[j][i]), P(ring[j + 1][i]), 0.16, { color: [0.5, 0.5, 0.6], glow: [0.55, 0.7, 1.1] });
-    for (let i = 0; i < 6; i++) b.rod(P(ring[16][i]), P(ring[16][i + 1]), 0.28, { glow: [1.6, 1.3, 1.5] });
-    const top = new THREE.BufferGeometry().setFromPoints([...Array(4).keys()].flatMap((i) => [ring[16][0], ring[16][i + 2], ring[16][i + 1]].map((p) => new THREE.Vector3(...P(p)))));
-    b.add(top, { color: [0.12, 0.12, 0.18] });
-  }
-  const roof = new THREE.Mesh(waveRoof(86, 36, 3), hex); roof.position.set(-4, 4, 34);
-  G.add(t1, t2, roof, b.mesh(propMaterial()));
-  // 鯨魚群：岸邊五座圓背小屋
-  for (let i = 0; i < 5; i++) {
-    const w = new THREE.Mesh(waveRoof(15, 9, 1.7), hex);
-    w.scale.set(1, 0.42, 1); w.position.set(-40 + i * 19, 0.6, -47 + Math.sin(i * 1.7) * 3); w.rotation.y = 0.35 + R() * 0.3;
-    G.add(w);
-  }
-  // 塔底光暈與塔頂警示
-  points.add([20, 12, -8], [0.35, 0.16, 0.6], 70); points.add([-14, 10, -14], [0.1, 0.28, 0.6], 60);
-  points.add([29, 84, -13], [2.4, 0.12, 0.08], 5, [0, 0, 0, -2]);
-  scene.add(G);
-  return G.position;
-}
+import { hullGeometry, tourBoat } from './boats.js';
+import { TOWER, WHEEL } from './path.js';
 
 // ---------- 85 大樓：雙腿、中央主塔、頂部分叉 ----------
 export function buildTower85(scene, points) {
@@ -200,10 +69,7 @@ export function buildTower85(scene, points) {
 // ---------- 船 ----------
 function boat({ L, W, H, decks, hull, strip, windows, bulbs = 0, cargo = false }, seed) {
   const R = rng(seed), b = new Builder();
-  const s = new THREE.Shape(); // 俯視船形，船頭朝 +x
-  s.moveTo(-L / 2, -W / 2); s.lineTo(L * 0.28, -W / 2); s.quadraticCurveTo(L * 0.42, -W * 0.4, L / 2, 0);
-  s.quadraticCurveTo(L * 0.42, W * 0.4, L * 0.28, W / 2); s.lineTo(-L / 2, W / 2);
-  b.add(new THREE.ExtrudeGeometry(s, { depth: H, bevelEnabled: false, curveSegments: 3 }), { color: hull, rot: [-Math.PI / 2, 0, 0], pos: [0, -0.4, 0] });
+  b.add(hullGeometry(L, W, H, 0.6, { sheer: H * 0.3, bow: 2.6 }), { color: hull, smooth: true }).add(hullGeometry(L * 1.002, W * 1.008, H * 0.22, 0.6, { sheer: 0.1, bow: 2.6 }), { color: [0.20, 0.05, 0.04], smooth: true }).box(L * 0.78, 0.2, W * 0.9, -L * 0.08, H - 0.45, 0, { color: [0.3, 0.24, 0.2] });
   b.box(L * 0.74, 0.14, 0.12, -L * 0.1, H - 0.7, W / 2 + 0.05, { glow: strip }).box(L * 0.74, 0.14, 0.12, -L * 0.1, H - 0.7, -W / 2 - 0.05, { glow: strip });
   let y = H - 0.4;
   if (cargo) {
@@ -244,7 +110,7 @@ function boat({ L, W, H, decks, hull, strip, windows, bulbs = 0, cargo = false }
 
 export function buildShips(scene) {
   const warm = [2.2, 1.2, 0.45], white = [1.6, 1.6, 1.45];
-  const love = { L: 13, W: 3.8, H: 1.5, decks: 1, hull: [0.5, 0.5, 0.55], strip: [0.3, 1.0, 2.2], windows: warm, bulbs: 12 };
+  const love = { tour: true, L: 13 };
   const ferry = { L: 34, W: 9, H: 3.2, decks: 3, hull: [0.16, 0.3, 0.42], strip: [2.0, 0.9, 0.25], windows: warm, bulbs: 22 };
   const cruise = { L: 48, W: 11, H: 4, decks: 4, hull: [0.55, 0.55, 0.62], strip: [1.5, 0.4, 1.7], windows: white, bulbs: 30 };
   const tug = { L: 17, W: 6, H: 2.4, decks: 2, hull: [0.45, 0.13, 0.08], strip: [2.0, 0.7, 0.2], windows: warm };
@@ -267,7 +133,7 @@ export function buildShips(scene) {
       float r=.55+.45*sin(x*60.-uTime*3.+y*9.); float n=.6+.4*hash2(floor(vW.xz*2.));
       gl_FragColor=vec4(vec3(.16,.17,.24)*(arm*r+mid)*n*exp(-x*2.6)*smoothstep(0.,.04,x)*(1.-fogAmount(vW)),1.); }`,
   });
-  const ships = defs.map(([o, x, z, a, v], i) => { const m = boat(o, i + 3); m.rotation.y = a; scene.add(m);
+  const ships = defs.map(([o, x, z, a, v], i) => { const m = o.tour ? tourBoat(i + 3) : boat(o, i + 3); m.rotation.y = a; scene.add(m);
     if (v > 0) { const k = new THREE.Mesh(new THREE.PlaneGeometry(o.L * 2.4, o.L * 1.1).rotateX(-Math.PI / 2).translate(-o.L * 1.5, 0.06, 0), wakeMat); k.renderOrder = 2; m.add(k); }
     return { m, x, z, a, v, L: o.L, i }; });
   return (t) => {

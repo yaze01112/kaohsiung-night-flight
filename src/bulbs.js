@@ -20,7 +20,7 @@ export function bulbMesh(list) { // [x, y, z, r, g, b, 半徑]
         float phys=iP.w*projectionMatrix[1][1]*.5*uRes.y/z, coc=uLensA*uRes.y*abs(1./z-1./uFocusB), r=max(max(phys,coc),1.2);
         vec2 d=l>.01?v/l:vec2(1.,0.), n=vec2(-d.y,d.x); float ex=r+l*.5+1.5, ey=r+1.5;
         vec2 o=d*position.x*ex+n*position.y*ey; vQ=vec2(position.x*ex,position.y*ey); vL=l*.5; vR=r; vK=smoothstep(3.,9.,coc);
-        float area=(phys*phys+.4)/(r*r+r*l*.64); // 能量守恆：越散越暗
+        float area=(phys*phys+.4*min(1.,4900./(z*z)))/(r*r+r*l*.64); // 能量守恆：越散越暗
         vC=iC*(1.-fogAmount(w.xyz)*.8)*max(area*4.2,.004)*(.7+.6*fract(iP.x*7.31+iP.y*3.17+iP.z*1.7))*smoothstep(.12,.5,z)*(.86+.14*sin(uTime*2.+iP.x*9.+iP.y*5.)); vC=min(vC,iC*.9);
         gl_Position=vec4(((s-v*.5)+o)/(.5*uRes)*z,c.z,z);
       }`,

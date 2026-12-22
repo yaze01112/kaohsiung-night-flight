@@ -9,7 +9,8 @@ import { PointCloud } from './builder.js';
 import { buildCity, buildGround, buildStreet } from './city.js';
 import { buildBridge } from './bridge.js';
 import { lensUniforms } from './bulbs.js';
-import { buildMusicCenter, buildTower85, buildShips, buildFarShore, buildWheel, buildMountains } from './landmarks.js';
+import { buildMusicCenter } from './music.js';
+import { buildTower85, buildShips, buildFarShore, buildWheel, buildMountains } from './landmarks.js';
 import { buildRiverBoats } from './boats.js';
 import { buildWater } from './water.js';
 import { buildPost, titleTexture } from './post.js';
@@ -40,9 +41,7 @@ buildGround(scene);
 buildCity(scene, points);
 buildStreet(scene, points);
 buildBridge(scene, points);
-const at = points.p.length;
-const music = buildMusicCenter(scene, points);
-for (let i = at; i < points.p.length; i += 3) { points.p[i] += music.x; points.p[i + 2] += music.z; } // 本地 → 世界座標
+const moveMusic = buildMusicCenter(scene, points);
 const lightTower = buildTower85(scene, points);
 const spinWheel = buildWheel(scene, points);
 buildMountains(scene);
@@ -53,6 +52,7 @@ const water = buildWater(scene);
 const { composer, lens, bloom, grade } = buildPost(renderer, scene, camera);
 lens.fog.uniforms.tNoise.value = water.material.uniforms.tN.value;
 lens.setGlow(0, [riverX(BRIDGE_Z), 6, BRIDGE_Z], 9, [0.045, 0.023, 0.009]);
+lens.setGlow(1, [-62, 14, -738], 16, [0.010, 0.010, 0.030]); lens.setGlow(2, [-58, 6, -692], 11, [0.032, 0.017, 0.007]);
 titleTexture().then((t) => { grade.uniforms.tTitle.value = t; });
 
 // ---------- 尺寸與畫質 ----------
@@ -96,7 +96,7 @@ function render(t, hold = 0) {
   const u = grade.uniforms;
   u.uTime.value = t + hold; u.uFade.value = ss(t, 0, 1.6);
   u.uT1.value = ss(t, 36, 38.2); u.uT2.value = ss(t, 37, 39);
-  moveShips(t + hold); moveBoats(t + hold); spinWheel(t + hold); lightTower(t, t + hold);
+  moveShips(t + hold); moveBoats(t + hold); moveMusic(t + hold); spinWheel(t + hold); lightTower(t, t + hold);
   renderer.info.reset();
   composer.render(1 / 60);
 }

@@ -258,6 +258,19 @@ export function buildStreet(scene, points) {
   instances(scene, new Builder().add(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 16), { color: [0.45, 0.44, 0.42], pos: [0, 0.72, 0] }).rod([0, 0, 0], [0, 0.72, 0], 0.03, iron).add(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 8), { glow: [3.2, 1.5, 0.5], pos: [0, 0.8, 0] }).geometry(), mat, tables, near);
   instances(scene, new Builder().add(new THREE.OctahedronGeometry(0.055, 1), { glow: [6.5, 3.4, 1.25] }).geometry(), mat, bulbs, { far: 330 });
 
+  crowd(scene, people, near);
+
+  // 車流
+  for (let i = 0; i < 70; i++) {
+    const dir = i % 2 ? 1 : -1, z = MOUTH_Z + 15 + dir * 2;
+    const col = dir > 0 ? [1.6, 1.25, 0.8] : [1.7, 0.12, 0.06];
+    points.add([dir > 0 ? -700 : 700, 2.7, z], col, 2.4, [dir * 1400, 0, 0, 0.009 + (i % 5) * 0.0007 + i * 1e-5]);
+  }
+}
+
+// ---------- 行人 ----------
+export function crowd(scene, people, near) {
+  const mat = propMaterial();
   const kinds = [[0.42, 0.16, 0.13], [0.13, 0.18, 0.33], [0.46, 0.42, 0.36], [0.14, 0.24, 0.20]], cap = (r, l) => new THREE.CapsuleGeometry(r, l, 4, 8);
   kinds.forEach((shirt, k) => { // 行人：膠囊體組成，走路與站立兩種姿勢
     const b = new Builder(), pants = { color: k % 2 ? [0.06, 0.07, 0.11] : [0.16, 0.14, 0.12] }, skin = { color: [0.46, 0.31, 0.23] }, top = { color: shirt }, st = k % 2 ? 0.30 : 0.05;
@@ -272,11 +285,4 @@ export function buildStreet(scene, points) {
     if (k === 2) b.add(new THREE.BoxGeometry(0.26, 0.36, 0.13), { color: [0.12, 0.2, 0.24], pos: [0, 1.22, -0.17] });
     instances(scene, b.geometry(), mat, people.filter((_, i) => i % 4 === k), near);
   });
-
-  // 車流
-  for (let i = 0; i < 70; i++) {
-    const dir = i % 2 ? 1 : -1, z = MOUTH_Z + 15 + dir * 2;
-    const col = dir > 0 ? [1.6, 1.25, 0.8] : [1.7, 0.12, 0.06];
-    points.add([dir > 0 ? -700 : 700, 2.7, z], col, 2.4, [dir * 1400, 0, 0, 0.009 + (i % 5) * 0.0007 + i * 1e-5]);
-  }
 }

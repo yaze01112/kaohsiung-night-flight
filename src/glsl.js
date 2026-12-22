@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { tex } from './assets.js';
-import { MOUTH_Z, BRIDGE_Z, RIVER_HALF } from './path.js';
+import { MOUTH_Z, BRIDGE_Z, RIVER_HALF, LAMP_H } from './path.js';
 
 export const shared = {
   uTime: { value: 0 },
   uPointScale: { value: 800 },
   uQ: { value: 2 }, // 畫質：0 低、1 中、2 高
 };
-export const LAMP_OFF = RIVER_HALF + 1.6, LAMP_Y = 6.55; // 河岸路燈的燈頭位置，著色器與模型共用
+export const LAMP_OFF = RIVER_HALF + 1.6, LAMP_Y = LAMP_H; // 河岸路燈的燈頭位置，著色器與模型共用
 
 const f = (x) => x.toFixed(3);
 
@@ -44,6 +44,7 @@ export const ATMOS = /* glsl */ `
 // 河岸與港邊路燈：位置寫成公式，任何材質都能算出最近幾盞燈的照明與高光
 export const LIGHT = /* glsl */ `
   float riverX(float z){ float t=clamp((z+610.)/140.,0.,1.); return 26.*sin(z/118.)*t*t*(3.-2.*t); }
+  const float LAMPH=${f(LAMP_Y)};
   const vec3 LAMPC=vec3(1.,.50,.185);
   float lampOn(float z){ return step(z,78.)*step(${f(MOUTH_Z + 5)},z)*step(9.,abs(z-(${f(BRIDGE_Z)}))); }
   void oneLight(vec3 L, vec3 n, vec3 v, float rough, float I, inout vec3 dif, inout vec3 spec){
@@ -60,7 +61,9 @@ export const LIGHT = /* glsl */ `
       float side=p.x>0.?1.:-1., k=floor((abs(p.x)-36.)/18.+.5);
       for(int i=0;i<=1;i++){ float x=36.+18.*(k+float(i)*(abs(p.x)-36.>k*18.?1.:-1.)); oneLight(vec3(side*x,${f(LAMP_Y)},${f(MOUTH_Z + 3)})-p,n,v,rough,26.*step(35.,x)*step(x,620.),dif,spec); }
     }
+    if(p.z<-612.&&p.z>-815.&&p.x<0.&&p.x>-90.){ float k=floor((p.z+786.)/13.+.5); for(int i=-1;i<=1;i++){ float q=k+float(i); oneLight(vec3(-46.4,LAMPH,-786.+13.*q)-p,n,v,rough,26.*step(-.5,q)*step(q,13.5),dif,spec); } }
   }
+  // 上面 streetLight 的最後一段：音樂中心廣場臨水側的燈列
   vec3 ambientLight(vec3 p, vec3 n){
     vec3 a=mix(vec3(.030,.021,.020),vec3(.030,.046,.100),n.y*.5+.5);
     return a*1.35+vec3(.170,.086,.036)*exp(-max(p.y-1.7,0.)/13.)*(.75-.25*n.y);
@@ -77,7 +80,7 @@ export const uni = (extra) => ({ uTime: shared.uTime, tSky: tex.sky, uQ: shared.
 
 // 一般小物件（頂點色）：欄杆、窗框、鐵窗、招牌架……
 export const propMaterial = (on = { value: 1 }, { lights, tex: textured, lightColor = [1, 0.54, 0.21] } = {}) => new THREE.ShaderMaterial({
-  uniforms: uni({ uOn: on, tK: tex.conc_c, tKn: tex.conc_n, uL: { value: (lights || []).map((l) => new THREE.Vector4(...l)) }, uLC: { value: new THREE.Vector3(...lightColor) } }),
+  uniforms: uni({ uOn: on, tK: textured === 'pave' ? tex.pave_c : tex.conc_c, tKn: textured === 'pave' ? tex.pave_n : tex.conc_n, uL: { value: (lights || []).map((l) => new THREE.Vector4(l[0], l[1], l[2], l[3])) }, uLC: { value: (lights || []).map((l) => new THREE.Vector3(...(l.length > 4 ? l.slice(4) : lightColor))) } }),
   defines: { ...(lights && { NL: lights.length }), ...(textured && { TEXTURED: 1 }) },
   vertexShader: /* glsl */ `
     attribute vec3 aColor; attribute vec3 aGlow; attribute float aFx;
@@ -94,7 +97,7 @@ export const propMaterial = (on = { value: 1 }, { lights, tex: textured, lightCo
   fragmentShader: ATMOS + LIGHT + /* glsl */ `
     uniform float uOn; varying vec3 vC,vG,vN,vW; varying float vFx;
     #ifdef NL
-      uniform vec4 uL[NL]; uniform vec3 uLC;
+      uniform vec4 uL[NL]; uniform vec3 uLC[NL];
     #endif
     #ifdef TEXTURED
       uniform sampler2D tK,tKn;
@@ -109,7 +112,7 @@ export const propMaterial = (on = { value: 1 }, { lights, tex: textured, lightCo
       vec3 dif=ambientLight(vW,n), spec=vec3(0.);
       streetLight(vW,n,v,rough,dif,spec);
       #ifdef NL
-        for(int i=0;i<NL;i++){ vec3 L=uL[i].xyz-vW; float d2=dot(L,L); vec3 l=L*inversesqrt(d2); float a=uL[i].w/(d2+6.); dif+=uLC*a*max(dot(n,l)*.8+.2,0.); spec+=uLC*a*pow(max(dot(n,normalize(l+v)),0.),mix(60.,12.,rough))*.6; }
+        for(int i=0;i<NL;i++){ vec3 L=uL[i].xyz-vW; float d2=dot(L,L); vec3 l=L*inversesqrt(d2); float a=uL[i].w/(d2+6.); dif+=uLC[i]*a*max(dot(n,l)*.8+.2,0.); spec+=uLC[i]*a*pow(max(dot(n,normalize(l+v)),0.),mix(60.,12.,rough))*.6; }
       #endif
       dif+=vec3(.05,.03,.09)*max(dot(n,normalize(vec3(-.4,.2,-.8))),0.);
       float fr=.04+.5*pow(1.-max(dot(n,v),0.),5.);

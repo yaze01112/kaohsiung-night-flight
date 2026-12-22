@@ -4,11 +4,11 @@ import * as THREE from 'three';
 
 export const DURATION = 40;
 export const RIVER_HALF = 24;
+export const LAMP_H = 6.55;
 export const MOUTH_Z = -604;
 export const BRIDGE_Z = -440;
 export const TOWER = new THREE.Vector3(-190, 0, -430);
 export const WHEEL = new THREE.Vector3(-560, 0, -560);
-export const MUSIC = new THREE.Vector3(-95, 0, -730);
 
 const sstep = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -21,8 +21,8 @@ const WAYPOINTS = [
   // [相對河心 x, y, z]
   [0, 3.0, 60], [2, 2.3, 10], [-2, 1.35, -45], [-4, 1.15, -100], [1, 1.35, -165],
   [6, 2.6, -245], [2, 4.0, -320], [-1, 3.6, -385], [0, 3.1, BRIDGE_Z], [1, 3.6, -495],
-  [4, 5.0, -550], [8, 6.5, -610], [16, 8.5, -690], [12, 12, -780], [-22, 22, -870],
-  [-92, 46, -970], [-185, 80, -1075], [-262, 108, -1155], [-300, 118, -1200],
+  [4, 5.0, -550], [2, 7.0, -610], [-14, 9.5, -665], [-25, 12, -715], [-29, 16, -765], [-40, 26, -835],
+  [-70, 43, -920], [-118, 62, -1000], [-185, 84, -1085], [-262, 108, -1155], [-300, 118, -1200],
 ].map(([dx, y, z]) => new THREE.Vector3(riverX(z) + dx, y, z));
 
 export const curve = new THREE.CatmullRomCurve3(WAYPOINTS, false, 'centripetal');
@@ -58,7 +58,7 @@ const uAtZ = (z) => {
 // 節奏：悠緩起步 → 河段加速 → 穿橋最快 → 出海放慢 → 拉升 → 收尾幾乎懸停
 const progress = track([
   [0, uAtZ(55)], [5, uAtZ(-22)], [10, uAtZ(-150)], [13.5, uAtZ(-285)], [16, uAtZ(-432)],
-  [18, uAtZ(-536)], [20, uAtZ(-606)], [24, uAtZ(-708)], [28, uAtZ(-820)], [31, uAtZ(-930)],
+  [18, uAtZ(-536)], [20, uAtZ(-606)], [22, uAtZ(-659)], [24, uAtZ(-703)], [26, uAtZ(-746)], [28, uAtZ(-798)], [31, uAtZ(-915)],
   [34.5, uAtZ(-1080)], [37.5, uAtZ(-1172)], [40, 1],
 ]);
 
@@ -67,8 +67,8 @@ const ahead = (t, dt, y) => { const p = curve.getPointAt(progress(t + dt)); p.y 
 const lookKeys = [];
 for (let t = 0; t <= 18; t += 1) lookKeys.push([t, ahead(t, 1.6, t < 11 ? 2.6 - 1.5 * sstep(1, 5, t) + 3 * sstep(8.5, 11, t) : t > 13 && t < 16 ? 7 : 5.5)]);
 lookKeys.push(
-  [20, V(-20, 16, -760)], [22, V(-66, 22, -760)], [24, V(-92, 27, -735)], [26, V(-135, 28, -742)],
-  [28.5, V(-250, 34, -705)], [31, V(-255, 50, -590)], [33.5, V(-215, 85, -470)],
+  [20, V(-60, 14, -690)], [22, V(-72, 20, -725)], [24, V(-78, 26, -738)], [25.5, V(-82, 26, -748)],
+  [27, V(-110, 28, -745)], [28.7, V(-150, 32, -725)], [31, V(-255, 50, -590)], [33.5, V(-215, 85, -470)],
   [36, V(TOWER.x, 112, TOWER.z)], [40, V(TOWER.x, 92, TOWER.z)],
 );
 
@@ -87,7 +87,7 @@ const table = new Float32Array(N * F);
     pitchK.push([t, Math.atan2(d.y, Math.hypot(d.x, d.z))]);
   }
   const yawT = track(yawK), pitchT = track(pitchK);
-  const fovT = track([[0, 54], [5, 46], [8.5, 47], [11, 56], [16, 64], [20, 62], [26, 58], [33, 54], [40, 47]]);
+  const fovT = track([[0, 54], [5, 46], [8.5, 47], [11, 56], [16, 64], [20, 60], [24, 50], [26, 52], [28.5, 56], [33, 54], [40, 47]]);
   const shakeT = track([[0, 0.75], [10, 0.9], [16, 1.7], [20, 1], [30, 0.6], [36, 0.28], [40, 0.16]]);
   // 慣性：視線以高斯視窗平均，略帶延遲
   const smooth = (f, t, lag) => {
@@ -124,5 +124,5 @@ export function applyCamera(camera, t) {
   camera.updateMatrixWorld();
 }
 
-export const focusAt = track([[0, 70], [5.6, 34], [6.8, 40], [9, 90], [12, 60], [15, 40], [16.4, 50], [17.4, 80], [21, 130], [25, 105], [29, 220], [34, 640], [40, 760]]);
+export const focusAt = track([[0, 70], [5.6, 34], [6.8, 40], [9, 90], [12, 60], [15, 40], [16.4, 50], [17.4, 80], [20, 90], [22, 74], [24, 60], [26, 56], [29, 170], [34, 640], [40, 760]]);
 export const blurAt = track([[0, 0.16], [6, 0.30], [9, 0.18], [16, 0.4], [24, 0.6], [31, 0.4], [36, 0.18], [40, 0.12]]);
