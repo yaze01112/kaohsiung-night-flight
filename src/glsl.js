@@ -76,8 +76,9 @@ export const LIGHT = /* glsl */ `
 export const uni = (extra) => ({ uTime: shared.uTime, tSky: tex.sky, uQ: shared.uQ, ...extra });
 
 // 一般小物件（頂點色）：欄杆、窗框、鐵窗、招牌架……
-export const propMaterial = (on = { value: 1 }) => new THREE.ShaderMaterial({
-  uniforms: uni({ uOn: on }),
+export const propMaterial = (on = { value: 1 }, { lights, tex: textured, lightColor = [1, 0.54, 0.21] } = {}) => new THREE.ShaderMaterial({
+  uniforms: uni({ uOn: on, tK: tex.conc_c, tKn: tex.conc_n, uL: { value: (lights || []).map((l) => new THREE.Vector4(...l)) }, uLC: { value: new THREE.Vector3(...lightColor) } }),
+  defines: { ...(lights && { NL: lights.length }), ...(textured && { TEXTURED: 1 }) },
   vertexShader: /* glsl */ `
     attribute vec3 aColor; attribute vec3 aGlow; attribute float aFx;
     varying vec3 vC,vG,vN,vW; varying float vFx;
@@ -92,9 +93,24 @@ export const propMaterial = (on = { value: 1 }) => new THREE.ShaderMaterial({
     }`,
   fragmentShader: ATMOS + LIGHT + /* glsl */ `
     uniform float uOn; varying vec3 vC,vG,vN,vW; varying float vFx;
+    #ifdef NL
+      uniform vec4 uL[NL]; uniform vec3 uLC;
+    #endif
+    #ifdef TEXTURED
+      uniform sampler2D tK,tKn;
+    #endif
     void main(){
-      vec3 n=normalize(vN), v=normalize(cameraPosition-vW), dif=ambientLight(vW,n), spec=vec3(0.);
-      streetLight(vW,n,v,.42,dif,spec);
+      vec3 n=normalize(vN), v=normalize(cameraPosition-vW), alb=vC; float rough=.42;
+      #ifdef TEXTURED // 三軸投影的混凝土，加上模板接縫與雨漬
+        vec3 an=abs(n); vec2 q=(an.y>.6?vW.xz:an.x>an.z?vW.zy:vW.xy)/3.4; vec3 k=texture2D(tK,q).rgb, kn=texture2D(tKn,q).rgb;
+        alb*=k*2.1*(.62+.6*texture2D(tK,q*vec2(.45,.06)+.3).g/.45); alb*=1.-.35*smoothstep(.485,.497,abs(fract(q.y*1.4)-.5));
+        n=normalize(n+(an.y>.6?vec3(kn.r-.5,0.,kn.g-.5):an.x>an.z?vec3(0.,kn.g-.5,kn.r-.5):vec3(kn.r-.5,kn.g-.5,0.))*1.3); rough=.7;
+      #endif
+      vec3 dif=ambientLight(vW,n), spec=vec3(0.);
+      streetLight(vW,n,v,rough,dif,spec);
+      #ifdef NL
+        for(int i=0;i<NL;i++){ vec3 L=uL[i].xyz-vW; float d2=dot(L,L); vec3 l=L*inversesqrt(d2); float a=uL[i].w/(d2+6.); dif+=uLC*a*max(dot(n,l)*.8+.2,0.); spec+=uLC*a*pow(max(dot(n,normalize(l+v)),0.),mix(60.,12.,rough))*.6; }
+      #endif
       dif+=vec3(.05,.03,.09)*max(dot(n,normalize(vec3(-.4,.2,-.8))),0.);
       float fr=.04+.5*pow(1.-max(dot(n,v),0.),5.);
       vec3 g=vG*smoothstep(0.,14.,uOn*430.-vW.y);
@@ -104,7 +120,7 @@ export const propMaterial = (on = { value: 1 }) => new THREE.ShaderMaterial({
         g*=.55+.75*pow(.5+.5*sin(p*3.),2.);
         g*=mix(vec3(.45,.6,1.6),vec3(1.5,.55,1.1),.5+.5*sin(p));
       }
-      gl_FragColor=vec4(applyFog(vC*dif+spec*.25+envColor(reflect(-v,n),.5)*fr+g,vW),1.);
+      gl_FragColor=vec4(applyFog(alb*dif+spec*.25+envColor(reflect(-v,n),.5)*fr+g,vW),1.);
     }`,
 });
 

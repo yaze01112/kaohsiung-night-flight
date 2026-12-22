@@ -3,11 +3,13 @@ import '@fontsource/jost/latin-300.css';
 import '@fontsource/jost/latin-400.css';
 import '@fontsource/noto-serif-tc/500.css';
 import './style.css';
-import { DURATION, applyCamera, focusAt, blurAt } from './path.js';
+import { DURATION, applyCamera, focusAt, blurAt, riverX, BRIDGE_Z } from './path.js';
 import { shared, makeSky, pointMaterial } from './glsl.js';
 import { PointCloud } from './builder.js';
 import { buildCity, buildGround, buildStreet } from './city.js';
-import { buildBridge, buildMusicCenter, buildTower85, buildShips, buildFarShore, buildWheel, buildMountains } from './landmarks.js';
+import { buildBridge } from './bridge.js';
+import { lensUniforms } from './bulbs.js';
+import { buildMusicCenter, buildTower85, buildShips, buildFarShore, buildWheel, buildMountains } from './landmarks.js';
 import { buildRiverBoats } from './boats.js';
 import { buildWater } from './water.js';
 import { buildPost, titleTexture } from './post.js';
@@ -50,6 +52,7 @@ scene.add(points.mesh(pointMaterial()));
 const water = buildWater(scene);
 const { composer, lens, bloom, grade } = buildPost(renderer, scene, camera);
 lens.fog.uniforms.tNoise.value = water.material.uniforms.tN.value;
+lens.setGlow(0, [riverX(BRIDGE_Z), 6, BRIDGE_Z], 9, [0.045, 0.023, 0.009]);
 titleTexture().then((t) => { grade.uniforms.tTitle.value = t; });
 
 // ---------- 尺寸與畫質 ----------
@@ -74,7 +77,7 @@ function resize() {
   water.getRenderTarget().setSize(Math.round(w * q.mirror), Math.round(h * q.mirror));
   water.material.uniforms.uTaps.value = q.water; water.material.uniforms.uH.value = h;
   camera.aspect = prevCam.aspect = w / h;
-  grade.uniforms.uAspect.value = w / h;
+  grade.uniforms.uAspect.value = w / h; lensUniforms.uRes.value.set(w, h);
 }
 addEventListener('resize', resize);
 
@@ -87,6 +90,7 @@ function render(t, hold = 0) {
   updateLOD(camera.position, tier());
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); water.material.uniforms.uTan.value.set(tan * camera.aspect, tan);
   lens.setPrevCamera(prevCam);
+  lensUniforms.uPrevVP.value.copy(lens.prevVP); lensUniforms.uFocusB.value = focusAt(t);
   lens.mat.uniforms.uFocus.value = focusAt(t);
   lens.mat.uniforms.uCoc.value = blurAt(t);
   const u = grade.uniforms;

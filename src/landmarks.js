@@ -4,50 +4,6 @@ import { Builder, PointCloud, rng } from './builder.js';
 import { Buildings } from './city.js';
 import { BRIDGE_Z, MOUTH_Z, MUSIC, TOWER, WHEEL, RIVER_HALF, riverX, riverAngle } from './path.js';
 
-// ---------- 拱橋 ----------
-export function buildBridge(scene, points) {
-  const b = new Builder(), steel = { color: [0.5, 0.52, 0.62] }, L = 66, H = 21;
-  b.box(L + 40, 1.3, 13, 0, 8.6, 0, { color: [0.36, 0.36, 0.42] });
-  for (let x = -L / 2; x <= L / 2; x += 6) b.box(0.6, 0.9, 12.4, x, 7.6, 0, { color: [0.4, 0.36, 0.36] });
-  for (const s of [-1, 1]) {
-    const z = s * 6.2;
-    b.box(L + 40, 0.18, 0.22, 0, 8.25, z + s * 0.4, { glow: [2.6, 1.1, 0.3] });
-    b.box(L + 40, 0.1, 0.1, 0, 10.4, z, steel);
-    for (let i = 0; i < 26; i++) { // 拱肋
-      const f = (k) => { const u = k / 26 * 2 - 1; return [u * L / 2, 9 + H * (1 - u * u), z * (1 - 0.25 * (1 - u * u))]; };
-      const p = f(i), q = f(i + 1);
-      b.rod(p, q, 0.55, steel);
-      const up = (v) => [v[0], v[1] + 0.35, v[2] + s * 0.5];
-      b.rod(up(p), up(q), 0.16, { glow: [1.5, 1.5, 1.5], fx: 1 });
-      if (i > 1 && i % 2 === 0) b.rod([p[0], 9, z], p, 0.07, { color: [0.7, 0.7, 0.8], glow: [0.05, 0.04, 0.09] });
-    }
-  }
-  for (const u of [-0.45, -0.15, 0.15, 0.45]) { const y = 9 + H * (1 - u * u), w = 6.2 * (1 - 0.25 * (1 - u * u)); b.rod([u * L / 2, y, -w], [u * L / 2, y, w], 0.3, steel); }
-  for (const x of [-RIVER_HALF - 4, RIVER_HALF + 4]) b.box(4, 9, 11, x, 3.6, 0, { color: [0.42, 0.4, 0.44] });
-  // 橋面側板、縱樑、欄杆柱、橋墩線腳
-  for (const s of [-1, 1]) {
-    for (let x = -52; x <= 52; x += 2) b.box(0.07, 1.2, 0.07, x, 9.8, s * 6.2, steel);
-    for (const y of [9.6, 10.0]) b.box(L + 40, 0.05, 0.05, 0, y, s * 6.2, steel);
-    for (let x = -51; x <= 51; x += 3) b.box(0.12, 0.95, 0.16, x, 8.75, s * 6.55, { color: [0.26, 0.26, 0.32] });
-    for (let x = -46; x <= 46; x += 23) { b.rod([x, 9, s * 5.7], [x, 14.5, s * 5.7], 0.08, steel); b.box(0.3, 0.12, 1.1, x, 14.5, s * 5.2, { glow: [5, 2.6, 1] }); points.add([riverX(BRIDGE_Z) + x, 14.3, BRIDGE_Z + s * 5.2], [1.1, 0.5, 0.16], 7); }
-    for (const px of [-RIVER_HALF - 4, RIVER_HALF + 4]) for (const y of [2.4, 4.2, 6]) b.box(4.2, 0.12, 11.2, px, y, 0, { color: [0.24, 0.23, 0.28] });
-  }
-  for (const z of [-4, -1.4, 1.4, 4]) b.box(L + 20, 0.7, 0.3, 0, 7.65, z, { color: [0.3, 0.27, 0.28] });
-  for (let i = 0; i < 6; i++) { // 兩道拱之間的 X 形橫撐
-    const f = (u, s) => [u * L / 2, 9 + H * (1 - u * u), s * 6.2 * (1 - 0.25 * (1 - u * u))], a = -0.6 + i * 0.2, c = a + 0.2;
-    b.rod(f(a, -1), f(c, 1), 0.13, steel); b.rod(f(a, 1), f(c, -1), 0.13, steel);
-  }
-  // 橋腹投射燈：穿越時從頭頂掠過
-  for (let x = -20; x <= 20; x += 8) b.box(0.5, 0.1, 8, x, 7.1, 0, { glow: [2.4, 1.05, 0.34] });
-  const m = b.mesh(propMaterial());
-  m.position.set(riverX(BRIDGE_Z), 0, BRIDGE_Z); m.rotation.y = riverAngle(BRIDGE_Z);
-  scene.add(m);
-  for (let i = 0; i < 16; i++) {
-    const d = i % 2 ? 1 : -1;
-    points.add([riverX(BRIDGE_Z) - d * 150, 10.4, BRIDGE_Z + d * 2.5], d > 0 ? [1.6, 1.25, 0.8] : [1.7, 0.12, 0.06], 2.2, [d * 300, 0, 0, 0.05 + i * 0.0011]);
-  }
-}
-
 // ---------- 流行音樂中心：兩座蜂巢塔、波浪屋頂、鯨魚群 ----------
 const hexMaterial = () => new THREE.ShaderMaterial({
   uniforms: uni(), side: THREE.DoubleSide,

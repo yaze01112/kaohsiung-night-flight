@@ -87,7 +87,7 @@ const table = new Float32Array(N * F);
     pitchK.push([t, Math.atan2(d.y, Math.hypot(d.x, d.z))]);
   }
   const yawT = track(yawK), pitchT = track(pitchK);
-  const fovT = track([[0, 54], [5, 46], [8.5, 47], [11, 56], [16, 76], [20, 66], [26, 58], [33, 54], [40, 47]]);
+  const fovT = track([[0, 54], [5, 46], [8.5, 47], [11, 56], [16, 64], [20, 62], [26, 58], [33, 54], [40, 47]]);
   const shakeT = track([[0, 0.75], [10, 0.9], [16, 1.7], [20, 1], [30, 0.6], [36, 0.28], [40, 0.16]]);
   // 慣性：視線以高斯視窗平均，略帶延遲
   const smooth = (f, t, lag) => {
@@ -124,5 +124,5 @@ export function applyCamera(camera, t) {
   camera.updateMatrixWorld();
 }
 
-export const focusAt = track([[0, 70], [5.6, 34], [6.8, 40], [9, 90], [12, 60], [15, 45], [17, 70], [21, 130], [25, 105], [29, 220], [34, 640], [40, 760]]);
+export const focusAt = track([[0, 70], [5.6, 34], [6.8, 40], [9, 90], [12, 60], [15, 40], [16.4, 50], [17.4, 80], [21, 130], [25, 105], [29, 220], [34, 640], [40, 760]]);
 export const blurAt = track([[0, 0.16], [6, 0.30], [9, 0.18], [16, 0.4], [24, 0.6], [31, 0.4], [36, 0.18], [40, 0.12]]);

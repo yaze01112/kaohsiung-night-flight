@@ -100,6 +100,7 @@ class CameraLensPass extends Pass {
     if (this.rt.samples !== msaa) { this.rt.dispose(); this.rt.samples = msaa; }
     this.mat.uniforms.uTaps.value = taps; this.fog.uniforms.uSteps.value = fogSteps; this.fogDiv = fogDiv;
   }
+  setGlow(i, [x, y, z], r, c) { this.fog.uniforms.uGlow.value[i].set(x, y, z, r); this.fog.uniforms.uGlowC.value[i].set(...c); }
   setPrevCamera(cam) { this.prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); }
   render(renderer, writeBuffer) {
     const u = this.mat.uniforms, c = this.camera;

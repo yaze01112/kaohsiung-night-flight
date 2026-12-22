@@ -95,6 +95,7 @@ export function buildCity(scene, points) {
     if (z < MOUTH_Z + 24) continue;
     const fromRiver = Math.abs(x - riverX(z)) - RIVER_HALF;
     if (fromRiver < 62) continue;
+    if (Math.abs(z - BRIDGE_Z) < 14 && fromRiver < 130) continue; // 拱橋引道
     if (Math.abs(x - TOWER.x) < 72 && Math.abs(z - TOWER.z) < 62) continue;
     if (Math.abs(x - WHEEL.x) < 66 && z < -500) continue;
     const dT = Math.hypot((x - TOWER.x) / 210, (z - TOWER.z) / 170);
