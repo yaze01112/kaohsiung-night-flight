@@ -13,11 +13,12 @@ const _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector
 // 把許多小幾何體合成單一 mesh，壓低 draw call
 export class Builder {
   constructor() { this.parts = []; }
-  add(geo, { color = [0.5, 0.5, 0.55], glow = BLACK, fx = 0, pos = [0, 0, 0], rot = [0, 0, 0] } = {}) {
+  add(geo, { color = [0.5, 0.5, 0.55], glow = BLACK, fx = 0, smooth = false, pos = [0, 0, 0], rot = [0, 0, 0] } = {}) {
+    if (smooth && geo.index && !geo.attributes.normal) geo.computeVertexNormals();
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && !(smooth && k === 'normal')) g.deleteAttribute(k);
     g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...pos), _q.setFromEuler(_e.set(...rot)), _s));
-    g.computeVertexNormals();
+    if (!smooth) g.computeVertexNormals();
     const n = g.attributes.position.count;
     const c = new Float32Array(n * 3), e = new Float32Array(n * 3), f = new Float32Array(n).fill(fx);
     for (let i = 0; i < n; i++) { c.set(color, i * 3); e.set(glow, i * 3); }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATMOS, shared, propMaterial, pointMaterial } from './glsl.js';
+import { ATMOS, uni, propMaterial, pointMaterial } from './glsl.js';
 import { Builder, PointCloud, rng } from './builder.js';
 import { Buildings } from './city.js';
 import { BRIDGE_Z, MOUTH_Z, MUSIC, TOWER, WHEEL, RIVER_HALF, riverX, riverAngle } from './path.js';
@@ -50,7 +50,7 @@ export function buildBridge(scene, points) {
 
 // ---------- 流行音樂中心：兩座蜂巢塔、波浪屋頂、鯨魚群 ----------
 const hexMaterial = () => new THREE.ShaderMaterial({
-  uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide,
+  uniforms: uni(), side: THREE.DoubleSide,
   vertexShader: `varying vec2 vUv; varying vec3 vN,vW; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
   fragmentShader: ATMOS + /* glsl */ `
     varying vec2 vUv; varying vec3 vN,vW;
@@ -295,8 +295,6 @@ export function buildShips(scene) {
   const cargo = { L: 150, W: 22, H: 9, decks: 6, hull: [0.10, 0.14, 0.24], strip: [0.8, 0.5, 0.25], windows: warm, cargo: true };
   // [樣式, x, z, 航向, 速度 m/s]
   const defs = [
-    [love, riverX(-150) - 13, -150, -Math.PI / 2, 1.6],
-    [love, riverX(-330) + 13, -330, Math.PI / 2, 1.8],
     [ferry, 88, -800, Math.PI * 0.93, 3.6],
     [cruise, -392, -800, Math.PI, 2.0],
     [tug, -120, -880, 0.25, 2.0],
@@ -304,11 +302,9 @@ export function buildShips(scene) {
     [cargo, 160, -1240, Math.PI, 2.6],
     [ferry, -500, -735, Math.PI * 0.55, 1.6],
   ];
-  const sampan = { L: 7, W: 2.1, H: 1.0, decks: 0, hull: [0.36, 0.2, 0.12], strip: [0.5, 0.25, 0.08], windows: warm };
-  for (const [z, s] of [[18, 1], [-34, -1], [-46, -1], [-96, 1], [-205, 1], [-262, -1], [-388, 1], [-506, -1]]) defs.push([sampan, riverX(z) + s * (RIVER_HALF - 1.9), z, Math.PI / 2 - riverAngle(z) * -1, 0]);
   // 船尾 V 形波紋
   const wakeMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: shared.uTime },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: uni(),
     vertexShader: `varying vec2 vUv; varying vec3 vW; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: ATMOS + `varying vec2 vUv; varying vec3 vW; void main(){ float x=1.-vUv.x,y=abs(vUv.y-.5)*2.,w=.12+x*.8;
       float arm=exp(-pow((y-w)/.075,2.)), mid=exp(-pow(y/(.10+x*.25),2.))*.6*exp(-x*3.);
@@ -378,7 +374,7 @@ export function buildMountains(scene) {
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, uniforms: { uTime: shared.uTime },
+    side: THREE.DoubleSide, uniforms: uni(),
     vertexShader: `varying vec3 vW; void main(){ vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
     fragmentShader: ATMOS + `varying vec3 vW; void main(){ vec3 h=hazeColor(normalize(vW-cameraPosition)); gl_FragColor=vec4(mix(h*.95,h*vec3(.42,.46,.62),smoothstep(10.,190.,vW.y)),1.); }`,
   }));

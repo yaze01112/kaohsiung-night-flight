@@ -1,126 +1,14 @@
 import * as THREE from 'three';
-import { ATMOS, shared, propMaterial } from './glsl.js';
+import { ATMOS, LIGHT, uni, propMaterial, LAMP_OFF, LAMP_Y } from './glsl.js';
+import { tex } from './assets.js';
+import { buildingMaterial } from './facade.js';
+import { buildFacadeDetails, paste } from './detail.js';
+import { instances, M4 } from './lod.js';
 import { Builder, rng } from './builder.js';
 import { buildSigns } from './signs.js';
 import { RIVER_HALF, MOUTH_Z, BRIDGE_Z, TOWER, WHEEL, riverX, riverAngle } from './path.js';
 
 const BLOCK = 38;
-
-// ---------- 建築：一個 InstancedMesh，窗戶全部在 shader 裡算 ----------
-const buildingMaterial = (on = { value: 1 }) => new THREE.ShaderMaterial({
-  uniforms: { uTime: shared.uTime, uOn: on },
-  vertexShader: /* glsl */ `
-    attribute vec3 iSize; attribute vec4 iStyle; attribute vec4 iTrim;
-    varying vec3 vP,vW,vRd; flat varying vec3 vN,vNl,vSize; flat varying vec4 vStyle,vTrim;
-    void main(){
-      vec4 w=modelMatrix*instanceMatrix*vec4(position,1.);
-      vP=position*iSize; vSize=iSize; vStyle=iStyle; vTrim=iTrim; vNl=normal; vW=w.xyz;
-      vN=normalize(mat3(instanceMatrix)*(normal/(iSize*iSize)));
-      vec3 d=w.xyz-cameraPosition;
-      vRd=vec3(dot(d,instanceMatrix[0].xyz)/iSize.x,d.y,dot(d,instanceMatrix[2].xyz)/iSize.z);
-      gl_Position=projectionMatrix*viewMatrix*w;
-    }`,
-  fragmentShader: ATMOS + /* glsl */ `
-    uniform float uOn;
-    varying vec3 vP,vW,vRd; flat varying vec3 vN,vNl,vSize; flat varying vec4 vStyle,vTrim; // style: seed, 亮燈率, 色溫, 類型
-    float box(vec2 p,vec2 lo,vec2 hi,vec2 fw){ vec2 a=smoothstep(lo-fw,lo+fw,p)*(1.-smoothstep(hi-fw,hi+fw,p)); return a.x*a.y; }
-    void main(){
-      float seed=vStyle.x, type=vStyle.w; vec3 n=normalize(vN);
-      vec3 base=mix(vec3(.10,.10,.13),vec3(.20,.155,.135),hash1(seed+3.));
-      if(type>.5&&type<1.5) base=vec3(.055,.065,.09);
-      vec3 amb=vec3(.04,.055,.14)*(.5+.5*n.y)+vec3(.07,.035,.08)*max(dot(n,normalize(vec3(.3,.1,-.9))),0.);
-      float on=smoothstep(0.,14.,uOn*430.-vW.y);
-      vec3 c;
-      if(vNl.y>.5){
-        vec2 e=vSize.xz*.5-abs(vP.xz); float rim=step(min(e.x,e.y),.5);
-        c=base*amb*(1.2+rim*1.4)*(.8+.3*hash2(floor(vP.xz*.7)));
-      } else {
-        float side=abs(vNl.x)>.5?1.:0.;
-        float u=side>.5?vP.z:vP.x, wid=side>.5?vSize.z:vSize.x, v=vP.y;
-        float cols=max(1.,floor(wid/(type<1.?3.1:type<2.?1.9:4.2)));
-        float cw=wid/cols, fh=type<2.?3.4:3.9;
-        vec2 g=vec2((u/wid+.5)*cols,v/fh), id=floor(g), f=g-id, fw=max(fwidth(vec2((u/wid+.5)*cols,v/fh)),vec2(1e-4));
-        float faceId=side*2.+step(0.,vNl.x+vNl.z);
-        vec3 key=vec3(id.x+faceId*41.,id.y,floor(seed*13.));
-        float h=hash3(key), h2=hash3(key+17.7), h3=hash3(key+41.1), h4=hash3(key+73.3);
-        float prob=vStyle.y;
-        if(type>=1.) prob*=.35+1.3*step(.42,hash2(vec2(id.y+faceId*0.,floor(seed*13.)))); // 辦公樓整層亮
-        float lit=step(h,prob);
-        if(h2>.982) lit*=step(.38,hash1(floor(uTime*(1.5+h3*5.))+h*91.));               // 少數窗戶閃爍
-        else if(h2>.95) lit=step(.5,fract(uTime*.035+h3))*step(h,.8);                    // 有人回家、關燈
-        vec2 m=type<1.?vec2(.22,.30):type<2.?vec2(.035,.13):vec2(.08,.30);
-        vec2 hi=type<1.?vec2(.78,.80):type<2.?vec2(.965,.97):vec2(.92,.86);
-        float win=box(f,m,hi,fw);
-        float far=smoothstep(.4,1.2,max(fw.x,fw.y)), near=1.-smoothstep(.03,.12,max(fw.x,fw.y));
-        vec3 warm=mix(vec3(1.,.47,.15),vec3(1.,.72,.38),h3), cool=mix(vec3(.80,.90,1.),vec3(.42,.66,1.),h3);
-        vec3 col=mix(warm,cool,step(vStyle.z,h4));
-        float power=.20+1.5*pow(h3,2.2);
-        float room=mix(.7,1.12,f.y);
-        if(near>0.&&lit>.5){
-          // 室內視差：把每扇窗後面當成一個小房間來投射視線
-          vec3 rd=normalize(vRd); float rn=max(-dot(rd,vNl),.02), ru=side>.5?rd.z:rd.x, rv=rd.y;
-          vec2 o=vec2(f.x*cw,f.y*fh); float D=3.2+h2*2.;
-          float tu=((ru>0.?cw:0.)-o.x)/(abs(ru)<1e-3?1e-3:ru), tv=((rv>0.?fh:0.)-o.y)/(abs(rv)<1e-3?1e-3:rv), tb=D/rn;
-          float t=min(tb,min(tu,tv)); vec3 q=vec3(o+vec2(ru,rv)*t,rn*t);
-          float s=t==tb?.95:(t==tu?.68:(rv>0.?1.15:.42));
-          if(t==tb){ float fx=floor(q.x*1.3+h*9.); s*=1.-.6*step(q.y,.5+1.5*hash2(vec2(fx,h*50.)))*step(.35,hash2(vec2(fx,h2*50.))); }
-          vec2 lampP=vec2(cw*.5,D*.45); s*=.55+1.1*exp(-dot(q.xz-lampP,q.xz-lampP)*.35);
-          if(rv>0.&&t==tv) s+=1.6*exp(-dot(q.xz-lampP,q.xz-lampP)*9.);
-          room=mix(room,s,near);
-        }
-        // 窗簾、窗框
-        float curtain=step(.62,h2)*step(f.x,.36+.25*h)*.8;
-        room*=1.-curtain*(.45+.2*sin(f.x*90.)*near);
-        float mull=type<1.?1.-smoothstep(.012,.012+fw.x,abs(f.x-.5)):1.-smoothstep(.02,.02+fw.y,abs(f.y-.42));
-        room*=1.-mull*.75*(1.-far);
-        vec3 light=col*mix(lit*win*power*room,prob*(type<1.?.13:.22),far);
-        // 外牆：磁磚、樓板線、水漬
-        float tile=mix(.92+.16*hash2(floor(vec2(u*2.,v*4.))+seed),1.,smoothstep(.1,.6,fw.x));
-        float stain=.75+.35*hash2(vec2(floor(u*1.7),floor(seed*7.)))*smoothstep(0.,1.,f.y+.3);
-        vec3 wall=base*tile*stain;
-        float slab=1.-smoothstep(.045,.045+fw.y,abs(f.y-.03));
-        wall*=1.+slab*.7*(1.-far);
-        vec3 st=vec3(1.5,.70,.24)*exp(-max(vW.y-2.,0.)/7.)*.80;
-        c=wall*(amb+st)*(1.-win*.7);
-        if(type<1.&&far<.9){
-          float bay=step(.45,hash2(vec2(id.x+faceId*41.,floor(seed*13.))));
-          float rail=box(f,vec2(.10,.05),vec2(.90,.30),fw)*bay;                         // 陽台欄杆
-          float bars=smoothstep(.25,.4,abs(fract(f.x*14.)-.5)*2.);
-          c+=wall*(amb+st)*rail*mix(.5,bars,near)*1.6; light*=1.-rail*.85*mix(1.,bars,near);
-          float ac=box(f,vec2(.80,.42),vec2(.965,.62),fw)*step(.5,h4);                   // 冷氣機
-          c=mix(c,vec3(.34,.34,.36)*(amb+st*.7)*(.7+.5*step(.5,fract(f.y*30.))),ac*(1.-far));
-        }
-        if(type>=1.){ // 玻璃帷幕反映天空
-          float fr=pow(1.-clamp(-dot(normalize(vRd),vNl),0.,1.),3.);
-          vec3 rr=reflect(normalize(vW-cameraPosition),n);
-          c+=win*(hazeColor(rr)*.45+vec3(.02,.03,.07))*(.25+fr)*(.7+.5*h3);
-        }
-        c+=light*on;
-        // 一樓店面
-        if(vW.y<6.2&&vStyle.y>0.&&seed<900.){
-          float sy=vW.y-1.7, sx=u/wid*max(1.,floor(wid/5.)), si=floor(sx+50.), sf=fract(sx+50.);
-          float a=hash3(vec3(si,faceId,floor(seed*13.))), b2=hash3(vec3(si,faceId+5.,floor(seed*13.)));
-          vec2 sw=vec2(fwidth(u/wid*max(1.,floor(wid/5.))),fwidth(vW.y))+1e-4;
-          float open=step(.30,a);
-          float glass=box(vec2(sf,sy),vec2(.06,.25),vec2(.94,2.75),sw);
-          float shelf=.55+.45*step(.35,hash2(vec2(floor(sf*9.),floor(sy*2.4))+si));
-          float sign=box(vec2(sf,sy),vec2(.03,3.0),vec2(.97,3.85),sw);
-          vec3 sc=b2<.25?vec3(1.3,.16,.10):b2<.45?vec3(.12,.75,.55):b2<.62?vec3(.15,.45,1.4):b2<.85?vec3(1.3,.75,.25):vec3(1.2,.3,.9);
-          vec3 shop=wall*(amb+st);
-          shop=mix(shop,mix(vec3(.05,.05,.06)*(.7+.5*step(.5,fract(sy*5.))),mix(vec3(1.,.62,.28),vec3(.85,.95,1.),step(.7,b2))*shelf*.95,open),glass);
-          shop=mix(shop,sc*(.35+.55*open)*(1.-.55*step(.45,hash2(floor(vec2(sf*22.,sy*6.))+si*3.))*step(.2,sf)*step(sf,.8)),sign);
-          c=mix(c,shop,1.-smoothstep(4.05,4.2,sy));
-        }
-        float edge=wid*.5-abs(u);
-        float aw=max(fwidth(u),.02), bw=max(fwidth(v),.02);
-        float corner=1.-smoothstep(.20,.20+aw,edge), top=1.-smoothstep(.42,.42+bw,vSize.y-v);
-        if(vTrim.w>1.5) c+=vTrim.rgb*max(corner,top)*on;
-        else if(vTrim.w>.5) c+=vTrim.rgb*top*on;
-        if(seed>=900.) c+=vec3(1.,.55,.2)*.20*on*(1.-win)*(.35+.65*exp(-fract(v/61.)*3.)); // 85 大樓泛光照明
-      }
-      gl_FragColor=vec4(applyFog(c,vW),1.);
-    }`,
-});
 
 export class Buildings {
   constructor() { this.list = []; }
@@ -149,10 +37,10 @@ export class Buildings {
 const TRIMS = [[0.25, 0.75, 2.2], [1.9, 0.45, 1.3], [2.2, 1.0, 0.3], [0.4, 1.7, 1.5], [1.1, 0.5, 2.2]];
 
 export function buildCity(scene, points) {
-  const R = rng(807), B = new Buildings(), signs = [], tanks = [];
+  const R = rng(807), B = new Buildings(), signs = [], tanks = [], facades = [], roof = new Builder();
   const style = (h) => {
     const type = h > 45 ? (R() < 0.6 ? 1 : 2) : R() < 0.78 ? 0 : 2;
-    const trim = R() < (h > 45 ? 0.4 : 0.1) ? [...TRIMS[Math.floor(R() * TRIMS.length)], R() < 0.4 ? 2 : 1] : [0, 0, 0, 0];
+    const trim = R() < (h > 45 ? 0.3 : 0.06) ? [...TRIMS[Math.floor(R() * TRIMS.length)], R() < 0.4 ? 2 : 1] : [0, 0, 0, 0];
     return { seed: R() * 100, lit: 0.22 + R() * 0.34, warm: type === 0 ? 0.82 : 0.45 + R() * 0.35, type, trim };
   };
   const tower = (x, z, w, h, d, yaw = 0) => {
@@ -167,6 +55,7 @@ export function buildCity(scene, points) {
       if (z < 80 && z > MOUTH_Z && h < 45) for (let k = 0, n = Math.floor(R() * 4); k < n; k++) tanks.push([x + (R() - 0.5) * w * 0.7, 1.7 + h, z + (R() - 0.5) * d * 0.7, 0.8 + R() * 0.5]);
     }
     if (h > 62) points.add([x, h + 4, z], [2.4, 0.12, 0.08], 5, [0, 0, 0, -(1.6 + R())]);
+    return o;
   };
 
   // 河岸第一排：沿著河彎排列，越往出海口越高
@@ -178,7 +67,20 @@ export function buildCity(scene, points) {
       const h = 9 + R() * 13 + k * (22 + R() * 46);
       if (Math.abs(zc - BRIDGE_Z) > 20) {
         const a = riverAngle(zc), off = side * (RIVER_HALF + 19 + d / 2 + R() * 3);
-        tower(riverX(zc) + off * Math.cos(a), zc - off * Math.sin(a), d, h, w, a);
+        const bx = riverX(zc) + off * Math.cos(a), bz = zc - off * Math.sin(a), o = tower(bx, bz, d, h, w, a);
+        const wall = (lx, lz) => [bx + lx * Math.cos(a) + lz * Math.sin(a), bz - lx * Math.sin(a) + lz * Math.cos(a)]; // 建築本地 → 世界
+        if (o.type === 0) {
+          const [fx, fz] = wall(-side * d / 2, 0), [gx, gz] = wall(0, w / 2);
+          facades.push({ x: fx, z: fz, yaw: a - side * Math.PI / 2, width: w, height: h }, { x: gx, z: gz, yaw: a, width: d, height: h, plain: true });
+          if (h < 30 && R() < 0.75) { // 屋頂鐵皮加蓋
+            const [rx, rz] = wall(side * d * 0.12, 0), rh = 2.6;
+            roof.add(new THREE.BoxGeometry(d * 0.62, rh, w * 0.8), { color: [0.20, 0.27, 0.27], pos: [rx, 1.7 + h + rh / 2, rz], rot: [0, a, 0] })
+              .add(new THREE.BoxGeometry(d * 0.72, 0.1, w * 0.9), { color: R() < 0.5 ? [0.30, 0.10, 0.08] : [0.10, 0.24, 0.22], pos: [rx, 1.7 + h + rh + 0.12, rz], rot: [0, a, 0.07 * side] });
+            const [wx, wz] = wall(-side * d * 0.192, 0); if (R() < 0.6) roof.add(new THREE.BoxGeometry(0.06, 1.2, w * 0.3), { glow: [1.1, 0.72, 0.36], pos: [wx, 1.7 + h + 1.4, wz], rot: [0, a, 0] });
+          }
+          for (const [px, pz, sx, sz] of [[-d / 2, 0, 0.18, w], [d / 2, 0, 0.18, w], [0, w / 2, d, 0.18], [0, -w / 2, d, 0.18]]) { const [qx, qz] = wall(px, pz); roof.add(new THREE.BoxGeometry(sx, 1.0, sz), { color: [0.36, 0.34, 0.32], pos: [qx, 1.7 + h + 0.5, qz], rot: [0, a, 0] }); }
+          if (R() < 0.7) { const [ax, az] = wall((R() - 0.5) * d * 0.7, (R() - 0.5) * w * 0.7), k = 3 + R() * 3; roof.rod([ax, 1.7 + h, az], [ax, 1.7 + h + k, az], 0.03, { color: [0.4, 0.4, 0.42] }); for (let q = 0; q < 5; q++) roof.box(0.9 - q * 0.12, 0.025, 0.025, ax, 1.7 + h + k - 0.15 - q * 0.2, az, { color: [0.4, 0.4, 0.42] }); }
+        }
         for (let k = 0, n = Math.floor(R() * 3.4); k < n; k++) { // 直式招牌
           const sh = Math.min(h - 5, 4.5 + R() * 5), so = off - side * (d / 2 + 0.85), dz = (R() - 0.5) * w * 0.85;
           if (sh > 3) signs.push({ x: riverX(zc) + so * Math.cos(a) + dz * Math.sin(a), y: 6.6 + R() * Math.max(0, Math.min(h - sh - 5, 9)) + sh / 2, z: zc - so * Math.sin(a) + dz * Math.cos(a), yaw: a, h: sh, slot: Math.floor(R() * 16) });
@@ -217,7 +119,8 @@ export function buildCity(scene, points) {
     B.add(-1500 + i * 34 + R() * 14, -1790 - R() * 120, 16 + R() * 16, 7 + R() * R() * 44, 16, { ...style(20), lit: 0.4 });
   }
   scene.add(B.mesh());
-  scene.add(buildSigns(signs));
+  scene.add(buildSigns(signs)); { const m = roof.mesh(propMaterial()); m.frustumCulled = false; scene.add(m); }
+  buildFacadeDetails(scene, facades, rng(64));
   const tb = new Builder(); // 不鏽鋼水塔
   tb.add(new THREE.CylinderGeometry(1, 1, 1.9, 10), { color: [0.62, 0.64, 0.7], pos: [0, 1.7, 0] }).add(new THREE.ConeGeometry(1, 0.4, 10), { color: [0.7, 0.72, 0.78], pos: [0, 2.85, 0] });
   for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) tb.box(0.1, 0.9, 0.1, x, 0.4, z);
@@ -229,31 +132,39 @@ export function buildCity(scene, points) {
 
 // ---------- 地面、步道、河堤 ----------
 const groundMaterial = () => new THREE.ShaderMaterial({
-  uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide,
+  uniforms: uni({ tP: tex.pave_c, tPn: tex.pave_n, tS: tex.stone_c, tSn: tex.stone_n, tK: tex.conc_c }), side: THREE.DoubleSide,
   vertexShader: `attribute vec3 aBank; varying vec3 vW,vB; void main(){ vW=position; vB=aBank; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-  fragmentShader: ATMOS + /* glsl */ `
-    varying vec3 vW,vB; // vB: 離岸距離, 沿岸座標, 是否為牆面
+  fragmentShader: ATMOS + LIGHT + /* glsl */ `
+    uniform sampler2D tP,tPn,tS,tSn,tK; varying vec3 vW,vB; // vB: 離岸距離, 沿岸座標, 是否為牆面
     void main(){
-      float lamp=mod(vB.y,14.)-7.;
-      vec3 c;
-      if(vB.z>.5){
-        float stone=.75+.25*hash2(floor(vec2(vB.y/1.6+step(1.,mod(vW.y*2.,2.))*.5,vW.y*2.)));
-        c=vec3(.05,.06,.12)*.5*stone+vec3(.55,.26,.08)*stone*.5*exp(-lamp*lamp/14.)*smoothstep(-1.,1.8,vW.y);
-        float led=smoothstep(.13,.06,abs(vW.y-1.45));
-        vec3 lc=mix(vec3(.08,.55,1.5),vec3(.75,.22,1.4),.5+.5*sin(vB.y*.018+uTime*.35));
-        c+=lc*led*.85+lc*.055*smoothstep(-1.,1.4,vW.y);
+      vec3 v=normalize(cameraPosition-vW), c, dif, spec=vec3(0.);
+      if(vB.z>.5){ // 石砌河堤：近水面潮濕、長青苔
+        vec2 q=vec2(vB.y,vW.y)/2.6; vec3 alb=pow(texture2D(tS,q).rgb*vec3(4.6,5.8,7.6),vec3(1.7))*(.6+.8*hash2(floor(vec2(vB.y/.62,vW.y/.45)))), nm=texture2D(tSn,q).rgb;
+        vec3 T=normalize(dFdx(vW)*dFdy(vB.y)-dFdy(vW)*dFdx(vB.y)+1e-6), fn=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(fn,v)<0.) fn=-fn;
+        vec3 n=normalize(fn+vec3(0.,1.,0.)*(nm.g*2.-1.)*1.6+cross(vec3(0.,1.,0.),fn)*(nm.r*2.-1.)*1.6);
+        float wet=1.-smoothstep(.15,.75,vW.y+.25*texture2D(tK,q*.7).g);
+        alb=mix(alb,vec3(.035,.050,.022),wet*.75);
+        dif=ambientLight(vW,n)*.7; streetLight(vW+vec3(0.,.0,0.),n,v,mix(.6,.12,wet),dif,spec);
+        dif+=LAMPC*.24*smoothstep(-.2,1.7,vW.y);                                 // 對岸燈光照過來
+        c=alb*dif+spec*(.1+.5*wet)+envColor(reflect(-v,n),.3)*wet*.12;
+        c=mix(c,vec3(.34,.33,.31)*(dif*1.1),smoothstep(1.50,1.52,vW.y));          // 壓頂石
+        float led=smoothstep(.055,.02,abs(vW.y-1.44));                            // 河岸線燈
+        vec3 lc=mix(vec3(.05,.42,1.15),vec3(.35,.20,1.1),.5+.5*sin(vB.y*.012+uTime*.25));
+        c+=lc*led*.8+alb*lc*1.1*exp(-max(1.44-vW.y,0.)*2.6)*step(vW.y,1.5);
       } else {
-        vec2 tq=vec2(vB.x+step(1.,mod(vB.y,2.))*.5,vB.y); float tw=max(fwidth(tq.x),fwidth(tq.y)); vec2 tf=abs(fract(tq)-.5); float tile=(.78+.3*hash2(floor(tq)))*(1.-.35*smoothstep(.46,.49,max(tf.x,tf.y))*(1.-smoothstep(.05,.3,tw)));
-        tile=mix(tile,.9,smoothstep(.3,1.,tw));
-        c=vec3(.012,.014,.032)*tile;
-        float walk=1.-smoothstep(12.,15.,vB.x);
-        c+=vec3(1.,.48,.16)*tile*walk*(.62*exp(-(lamp*lamp+pow(vB.x-3.,2.))/16.)+.05);
-        // 街道：街廓邊界的暖色車道光
-        vec2 g=vW.xz/38.; vec2 e=abs(fract(g)-.5); e=(.5-e)*38.;
-        float city=smoothstep(34.,60.,vB.x);
-        vec2 road=1.-smoothstep(3.5,7.5,e);
-        vec2 dots=.35+.65*smoothstep(.35,.0,abs(fract(vW.zx/19.)-.5));
-        c+=vec3(1.,.46,.15)*city*(road.x*dots.x+road.y*dots.y)*.42;
+        vec2 q=vW.xz/2.6; vec3 alb=texture2D(tP,q).rgb*1.05, nm=texture2D(tPn,q).rgb; float d=distance(vW,cameraPosition);
+        float puddle=smoothstep(.30,.46,texture2D(tK,vW.xz/19.).g)*.0+smoothstep(.52,.30,texture2D(tK,vW.zx/23.).g)*.55; // 剛下過雨，局部積水
+        float flatK=smoothstep(40.,140.,d); vec3 n=normalize(vec3((nm.r*2.-1.)*.7,1.,-(nm.g*2.-1.)*.7)*vec3(1.-puddle*.9,1.,1.-puddle*.9)*vec3(1.-flatK,1.,1.-flatK));
+        dif=ambientLight(vW,n); float rough=mix(clamp(nm.b,.35,.9),.06,puddle); streetLight(vW,n,v,rough,dif,spec);
+        float walk=1.-smoothstep(14.,18.,vB.x);
+        // 店面溢出的光
+        float shop=exp(-abs(vB.x-18.)/4.5)*(.35+.65*hash1(floor(vB.y/4.6)))*step(vB.x,30.); dif+=vec3(1.,.70,.40)*shop*.42;
+        alb*=mix(1.,.55,puddle);
+        c=alb*dif+spec*mix(.12,.8,puddle)+envColor(reflect(-v,n),rough)*(.03+.9*pow(1.-max(v.y,0.),5.))*mix(.25,1.,puddle);
+        // 街廓邊界的車道：柏油與暖色路燈
+        vec2 e=(.5-abs(abs(fract(vW.xz/38.)-.5)))*38.;
+        float city=smoothstep(34.,60.,vB.x); vec2 road=1.-smoothstep(3.5,7.5,e), dots=.30+.70*smoothstep(.35,.0,abs(fract(vW.zx/19.)-.5));
+        c=mix(c,vec3(.010,.011,.018),city*.8)+vec3(1.,.46,.15)*city*(road.x*dots.x+road.y*dots.y)*.36;
       }
       gl_FragColor=vec4(applyFog(c,vW),1.);
     }`,
@@ -291,74 +202,74 @@ export function buildGround(scene) {
   scene.add(m);
 }
 
-// ---------- 路燈與行道樹 ----------
+// ---------- 路燈、行道樹、欄杆、長椅、行人 ----------
 export function buildStreet(scene, points) {
-  const R = rng(21), mat = propMaterial();
-  const lampB = new Builder(), iron = { color: [0.16, 0.16, 0.2] };
-  lampB.rod([0, 0, 0], [0, 6.2, 0], 0.09, iron).rod([0, 6.2, 0], [1.5, 6.7, 0], 0.06, iron)
-    .box(0.95, 0.16, 0.36, 1.6, 6.66, 0, { glow: [7, 3.5, 1.25] });
-  const treeB = new Builder();
-  treeB.rod([0, 0, 0], [0.1, 2.4, 0], 0.17, { color: [0.2, 0.14, 0.1] }).rod([0.1, 2.3, 0], [0.9, 3.8, 0.3], 0.09, { color: [0.2, 0.14, 0.1] }).rod([0.1, 2.3, 0], [-0.8, 3.7, -0.3], 0.09, { color: [0.2, 0.14, 0.1] });
-  for (const [x, y, z, r] of [[0, 4.6, 0, 1.6], [1.2, 4.2, 0.6, 1.15], [-1.2, 4.1, -0.5, 1.2], [0.3, 4.1, -1.2, 1.05], [-0.4, 4.3, 1.2, 1.1], [0.4, 5.7, 0.2, 1.05]]) {
-    const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position; // 葉叢：把頂點推亂
-    for (let k = 0; k < p.count; k++) { const q = 0.84 + 0.32 * Math.abs(Math.sin(p.getX(k) * 7.1 + p.getY(k) * 9.7 + p.getZ(k) * 8.3)); p.setXYZ(k, p.getX(k) * q, p.getY(k) * q * 0.85, p.getZ(k) * q); }
-    treeB.add(g, { color: [0.13 + R() * 0.08, 0.24 + R() * 0.09, 0.12], pos: [x, y, z] });
-  }
-  const lamps = [], trees = [];
-  const M = (x, y, z, yaw, s = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(s, s, s));
-  const halo = [1.25, 0.56, 0.17];
-  for (const side of [-1, 1]) {
-    for (let z = 84 + 7 - 14; z > MOUTH_Z + 6; z -= 14) {
-      if (Math.abs(z - BRIDGE_Z) < 9) continue;
-      const a = riverAngle(z), o = side * (RIVER_HALF + 1.6), c = Math.cos(a), s = Math.sin(a);
-      const x = riverX(z) + o * c, zz = z - o * s;
-      lamps.push(M(x, 1.7, zz, side > 0 ? a + Math.PI : a)); // 燈臂伸向河面
-      points.add([x - side * 1.6 * c, 8.35, zz + side * 1.6 * s], halo, 7.5);
-      const o2 = side * (RIVER_HALF + 9 + R() * 2), z2 = z - 7 + R() * 2;
-      if (R() < 0.85) trees.push(M(riverX(z2) + o2, 1.7, z2, R() * 6, 0.8 + R() * 0.6));
-    }
-    for (let x = RIVER_HALF + 12; x < 620; x += 18) {
-      lamps.push(M(side * x, 1.7, MOUTH_Z + 3, Math.PI / 2));
-      points.add([side * x, 8.35, MOUTH_Z + 1.4], halo, 7.5);
-      if (R() < 0.5) trees.push(M(side * x + 8, 1.7, MOUTH_Z + 9, R() * 6, 0.9 + R() * 0.6));
-    }
-  }
-  const inst = (b, list) => {
-    const m = new THREE.InstancedMesh(b.geometry(), mat, list.length);
-    list.forEach((x, i) => m.setMatrixAt(i, x)); m.frustumCulled = false; scene.add(m);
-  };
-  inst(lampB, lamps); inst(treeB, trees);
-
-  // 河堤欄杆、長椅、行人、燈串
-  const rail = new Builder(), posts = [], benches = [], people = [], bulbs = [];
+  const R = rng(21), mat = propMaterial(), lamps = [], trees = [], boxes = [], rings = [], chairs = [], tables = [];
+  const halo = [1.15, 0.54, 0.18];
   const at = (side, z, o) => { const a = riverAngle(z), k = side * (RIVER_HALF + o); return [riverX(z) + k * Math.cos(a), z - k * Math.sin(a), a]; };
-  const steel = { color: [0.4, 0.42, 0.5] };
+  const lampAt = (x, z, yaw) => { lamps.push(M4(x, 1.7, z, yaw, 1.45)); points.add([x, LAMP_Y, z], halo, 3.4); };
   for (const side of [-1, 1]) {
-    for (let z = 74; z > MOUTH_Z + 6; z -= 6) {
-      if (Math.abs(z - 3 - BRIDGE_Z) < 10) continue;
-      const [x0, z0] = at(side, z, 0.35), [x1, z1] = at(side, z - 6, 0.35);
-      for (const y of [2.1, 2.45, 2.85]) rail.rod([x0, y, z0], [x1, y, z1], y > 2.8 ? 0.05 : 0.022, steel);
-      for (let k = 0; k < 3; k++) { const [x, zz, a] = at(side, z - k * 2, 0.35); posts.push(M(x, 1.7, zz, a)); }
+    for (let z = 77; z > MOUTH_Z + 6; z -= 14) {
+      if (Math.abs(z - BRIDGE_Z) < 9) continue;
+      lampAt(riverX(z) + side * LAMP_OFF, z, riverAngle(z) + Math.PI / 2);
+      const [tx, tz] = at(side, z - 7 + R() * 2, 9.5 + R() * 2);
+      if (R() < 0.8) { const s = 0.85 + R() * 0.5; trees.push(M4(tx, 1.6, tz, R() * 6.28, s, s * (0.9 + R() * 0.2), s)); }
+      if (R() < 0.3) { const [x, zz, a] = at(side, z + 2.2, 2.2); boxes.push(M4(x, 1.7, zz, a + side * -Math.PI / 2, 1.05)); }
+      if (R() < 0.55) { const [x, zz, a] = at(side, z - 4, 0.24); rings.push(M4(x, 2.42, zz, a - side * Math.PI / 2, 0.85)); }
+    }
+    for (let x = 36; x < 620; x += 18) {
+      lampAt(side * x, MOUTH_Z + 3, 0);
+      if (R() < 0.5) trees.push(M4(side * x + 8, 1.6, MOUTH_Z + 10, R() * 6, 0.9 + R() * 0.4));
+    }
+  }
+  paste(scene, 'lamp', lamps, { far: 420 });
+  const glass = new Builder().add(new THREE.CylinderGeometry(0.17, 0.11, 0.42, 6), { glow: [5.2, 2.9, 1.25], pos: [0, 3.36, 0] }).geometry();
+  instances(scene, glass, mat, lamps);
+  paste(scene, 'tree', trees, { far: 130 });
+  paste(scene, 'treeFar', trees, { near: 130, far: 620 });
+  paste(scene, 'box', boxes, { far: 160, detail: true, low: false }); paste(scene, 'lifebuoy', rings, { far: 140 });
+
+  const rail = new Builder(), posts = [], benches = [], people = [], bulbs = [];
+  const iron = { color: [0.30, 0.31, 0.34] };
+  for (const side of [-1, 1]) {
+    for (let z = 74; z > MOUTH_Z + 6; z -= 3) {
+      if (Math.abs(z - 1.5 - BRIDGE_Z) < 10) continue;
+      const [x0, z0] = at(side, z, 0.35), [x1, z1, a] = at(side, z - 3, 0.35);
+      for (const y of [1.95, 2.2, 2.45, 2.68]) rail.rod([x0, y, z0], [x1, y, z1], 0.013, iron); // 不鏽鋼索
+      rail.rod([x0, 2.92, z0], [x1, 2.92, z1], 0.038, { color: [0.55, 0.38, 0.24] });
+      posts.push(M4(x0, 1.7, z0, a), M4((x0 + x1) / 2, 1.7, (z0 + z1) / 2, a));
     }
     for (let z = 70; z > MOUTH_Z + 12; z -= 14) {
       if (Math.abs(z - BRIDGE_Z) < 12) continue;
-      const [x, zz, a] = at(side, z, 5.6); if (R() < 0.7) benches.push(M(x, 1.7, zz, side > 0 ? a + Math.PI : a));
-      for (let k = 0, n = Math.floor(R() * 3.2); k < n; k++) { const [px, pz] = at(side, z + R() * 12, 1 + R() * 7); people.push(M(px, 1.7, pz, R() * 6.28, 0.92 + R() * 0.14)); }
-      if (z > -430) for (let k = 0; k < 11; k++) { const q = k / 11, [bx, bz] = at(side, z + 7 - q * 14, 1.6); bulbs.push(M(bx, 7.9 - Math.sin(q * Math.PI) * 1.5, bz, 0)); }
+      const [x, zz, a] = at(side, z, 4.6); if (R() < 0.75) benches.push(M4(x, 1.7, zz, a - side * Math.PI / 2, 1.05));
+      for (let k = 0, n = Math.floor(R() * 3.4); k < n; k++) { const [px, pz] = at(side, z + R() * 12, 1 + R() * 7); people.push(M4(px, 1.7, pz, R() * 6.28, 0.94 + R() * 0.12)); }
+      if (R() < 0.45) for (let k = 0; k < 3; k++) { // 河岸咖啡座
+        const [cx, cz] = at(side, z - 3 - k * 2.6, 12.8); tables.push(M4(cx, 1.7, cz));
+        for (let q = 0; q < 3; q++) { const g = q * 2.1 + R(); chairs.push(M4(cx + Math.sin(g) * 0.75, 1.7, cz + Math.cos(g) * 0.75, g + Math.PI + (R() - 0.5) * 0.6)); if (R() < 0.35) people.push(M4(cx + Math.sin(g) * 1.3, 1.7, cz + Math.cos(g) * 1.3, g + Math.PI)); }
+      }
+      if (z > -430) for (let k = 0, prevB; k < 15; k++) { const q = k / 15, [bx, bz] = at(side, z + 7 - q * 14, 1.6); bulbs.push(M4(bx, 6.1 - Math.sin(q * Math.PI) * 1.0, bz)); if (k) rail.rod(prevB, [bx, 6.1 - Math.sin(q * Math.PI) * 1.0, bz], 0.008, iron); prevB = [bx, 6.1 - Math.sin(q * Math.PI) * 1.0, bz]; }
     }
   }
-  scene.add(rail.mesh(mat));
-  inst(new Builder().box(0.07, 1.15, 0.07, 0, 0.57, 0, steel), posts);
-  inst(new Builder().box(0.5, 0.08, 1.8, 0, 0.46, 0, { color: [0.45, 0.3, 0.2] }).box(0.07, 0.45, 1.8, -0.26, 0.75, 0, { color: [0.45, 0.3, 0.2] }).box(0.4, 0.45, 0.08, 0, 0.22, 0.7).box(0.4, 0.45, 0.08, 0, 0.22, -0.7), benches);
-  inst(new Builder().add(new THREE.OctahedronGeometry(0.1, 0), { glow: [4.2, 2.1, 0.7] }), bulbs);
-  const kinds = [[0.5, 0.2, 0.16], [0.18, 0.24, 0.42], [0.5, 0.46, 0.4], [0.2, 0.32, 0.26]];
-  kinds.forEach((shirt, k) => {
-    const pb = new Builder(), dark = { color: [0.08, 0.09, 0.14] };
-    pb.rod([-0.1, 0, 0.1], [-0.09, 0.82, 0], 0.075, dark).rod([0.1, 0, -0.12], [0.09, 0.82, 0], 0.075, dark)
-      .add(new THREE.CylinderGeometry(0.2, 0.15, 0.62, 7), { color: shirt, pos: [0, 1.12, 0] })
-      .rod([-0.24, 1.38, 0], [-0.27, 0.82, 0.1], 0.05, { color: shirt }).rod([0.24, 1.38, 0], [0.27, 0.82, -0.08], 0.05, { color: shirt })
-      .add(new THREE.IcosahedronGeometry(0.125, 1), { color: [0.55, 0.4, 0.32], pos: [0, 1.6, 0] }).add(new THREE.IcosahedronGeometry(0.135, 1), { color: [0.05, 0.04, 0.05], pos: [0, 1.65, -0.03] });
-    inst(pb, people.filter((_, i) => i % 4 === k));
+  const rm = rail.mesh(mat); rm.frustumCulled = false; scene.add(rm);
+  const near = { far: 170, detail: true, low: false };
+  instances(scene, new Builder().box(0.06, 1.24, 0.045, 0, 0.61, 0, iron).box(0.16, 0.02, 0.14, 0, 0.01, 0, iron).geometry(), mat, posts, { far: 260 });
+  paste(scene, 'bench', benches, { ...near, low: true }); paste(scene, 'chair', chairs, near);
+  instances(scene, new Builder().add(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 16), { color: [0.45, 0.44, 0.42], pos: [0, 0.72, 0] }).rod([0, 0, 0], [0, 0.72, 0], 0.03, iron).add(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 8), { glow: [3.2, 1.5, 0.5], pos: [0, 0.8, 0] }).geometry(), mat, tables, near);
+  instances(scene, new Builder().add(new THREE.OctahedronGeometry(0.055, 1), { glow: [6.5, 3.4, 1.25] }).geometry(), mat, bulbs, { far: 330 });
+
+  const kinds = [[0.42, 0.16, 0.13], [0.13, 0.18, 0.33], [0.46, 0.42, 0.36], [0.14, 0.24, 0.20]], cap = (r, l) => new THREE.CapsuleGeometry(r, l, 4, 8);
+  kinds.forEach((shirt, k) => { // 行人：膠囊體組成，走路與站立兩種姿勢
+    const b = new Builder(), pants = { color: k % 2 ? [0.06, 0.07, 0.11] : [0.16, 0.14, 0.12] }, skin = { color: [0.46, 0.31, 0.23] }, top = { color: shirt }, st = k % 2 ? 0.30 : 0.05;
+    for (const s of [-1, 1]) {
+      b.add(cap(0.068, 0.34), { ...pants, pos: [s * 0.085, 0.66, s * st * 0.32], rot: [-s * st, 0, 0] }).add(cap(0.05, 0.36), { ...pants, pos: [s * 0.085, 0.27, s * st * 0.75 - 0.03], rot: [-s * st * 0.6 + 0.1, 0, 0] })
+        .add(new THREE.BoxGeometry(0.09, 0.07, 0.25), { color: [0.5, 0.5, 0.5], pos: [s * 0.085, 0.045, s * st * 0.95 + 0.03] })
+        .add(cap(0.042, 0.24), { ...top, pos: [s * 0.215, 1.24, -s * st * 0.25], rot: [s * st * 0.9, 0, s * 0.12] }).add(cap(0.034, 0.22), { ...skin, pos: [s * 0.24, 0.97, -s * st * 0.35 + 0.05], rot: [s * st * 0.9 - 0.35, 0, s * 0.06] });
+    }
+    b.add(new THREE.CapsuleGeometry(0.15, 0.30, 4, 10).scale(1.12, 1, 0.72), { ...top, pos: [0, 1.18, 0] }).add(new THREE.CapsuleGeometry(0.13, 0.08, 4, 10).scale(1.1, 1, 0.8), { ...pants, pos: [0, 0.91, 0] })
+      .add(cap(0.045, 0.06), { ...skin, pos: [0, 1.48, 0] }).add(new THREE.SphereGeometry(0.1, 12, 10).scale(0.88, 1.15, 1), { ...skin, pos: [0, 1.62, 0.01] })
+      .add(new THREE.SphereGeometry(0.112, 12, 8, 0, 6.3, 0, k > 1 ? 1.9 : 1.45).scale(0.95, 1.15, 1.04), { color: [0.025, 0.02, 0.02], pos: [0, 1.635, -0.015] });
+    if (k === 2) b.add(new THREE.BoxGeometry(0.26, 0.36, 0.13), { color: [0.12, 0.2, 0.24], pos: [0, 1.22, -0.17] });
+    instances(scene, b.geometry(), mat, people.filter((_, i) => i % 4 === k), near);
   });
 
   // 車流

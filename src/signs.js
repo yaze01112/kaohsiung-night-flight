@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATMOS, shared } from './glsl.js';
+import { ATMOS, uni } from './glsl.js';
 
 // 直式中文招牌：文字用 canvas 畫成一張 8×2 的圖集
 const WORDS = [
@@ -26,7 +26,7 @@ function atlas() {
 
 export function buildSigns(list) {
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uTime: shared.uTime, tA: { value: atlas() } },
+    uniforms: uni({ tA: { value: atlas() } }),
     vertexShader: `attribute float iSlot; varying vec2 vUv; varying vec3 vW; flat varying float vF,vS; void main(){
       vF=abs(normal.z); vS=iSlot; vUv=(uv+vec2(mod(iSlot,8.),1.-floor(iSlot/8.)))/vec2(8.,2.);
       vec4 w=instanceMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
