@@ -97,6 +97,7 @@ export function buildCity(scene, points) {
     if (fromRiver < 62) continue;
     if (Math.abs(z - BRIDGE_Z) < 14 && fromRiver < 130) continue; // 拱橋引道
     if (Math.abs(x - TOWER.x) < 72 && Math.abs(z - TOWER.z) < 62) continue;
+    if (Math.abs(x - TOWER.x) < 66 && z < TOWER.z) continue; // 塔前軸線廣場
     if (Math.abs(x - WHEEL.x) < 66 && z < -500) continue;
     const dT = Math.hypot((x - TOWER.x) / 210, (z - TOWER.z) / 170);
     if (z > 60 && R() < 0.35) continue;
@@ -164,8 +165,8 @@ const groundMaterial = () => new THREE.ShaderMaterial({
         c=alb*dif+spec*mix(.12,.8,puddle)+envColor(reflect(-v,n),rough)*(.03+.9*pow(1.-max(v.y,0.),5.))*mix(.25,1.,puddle);
         // 街廓邊界的車道：柏油與暖色路燈
         vec2 e=(.5-abs(abs(fract(vW.xz/38.)-.5)))*38.;
-        float city=smoothstep(34.,60.,vB.x); vec2 road=1.-smoothstep(3.5,7.5,e), dots=.30+.70*smoothstep(.35,.0,abs(fract(vW.zx/19.)-.5));
-        c=mix(c,vec3(.010,.011,.018),city*.8)+vec3(1.,.46,.15)*city*(road.x*dots.x+road.y*dots.y)*.36;
+        float city=smoothstep(34.,60.,vB.x); vec2 road=1.-smoothstep(2.2,8.5,e), rk=floor(vW.xz/38.+.5), dots=mix(vec2(.55),.35+.65*exp(-pow((fract(vW.zx/19.)-.5)*5.,vec2(2.))),1.-smoothstep(300.,800.,d)); dots*=vec2(.35+.9*hash1(rk.x*3.7),.35+.9*hash1(rk.y*5.1+2.)); // 每條路亮度不同
+        c=mix(c,vec3(.010,.011,.018),city*.8)+vec3(1.,.46,.15)*city*max(road.x*dots.x,road.y*dots.y)*.34;
       }
       gl_FragColor=vec4(applyFog(c,vW),1.);
     }`,

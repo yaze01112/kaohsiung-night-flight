@@ -1,70 +1,8 @@
 import * as THREE from 'three';
-import { ATMOS, uni, propMaterial, pointMaterial } from './glsl.js';
-import { Builder, PointCloud, rng } from './builder.js';
-import { Buildings } from './city.js';
+import { ATMOS, uni, propMaterial } from './glsl.js';
+import { Builder, rng } from './builder.js';
 import { hullGeometry, tourBoat } from './boats.js';
-import { TOWER, WHEEL } from './path.js';
-
-// ---------- 85 大樓：雙腿、中央主塔、頂部分叉 ----------
-export function buildTower85(scene, points) {
-  const on = { value: 0 }, gain = { value: 0 }, local = new PointCloud();
-  const B = new Buildings(), yaw = 0.14, c = Math.cos(yaw), s = Math.sin(yaw);
-  const W = (x, z) => [TOWER.x + x * c + z * s, TOWER.z - x * s + z * c];
-  const gold = [2.3, 1.35, 0.5];
-  const add = (x, z, w, h, d, y, o = {}) => { const [X, Z] = W(x, z); B.add(X, Z, w, h, d, { y, yaw, seed: 985.5, lit: 0.62, warm: 0.7, type: 1, ...o }); };
-  add(0, 0, 100, 15, 62, 1.7, { type: 2, lit: 0.8, trim: [...gold, 1] });
-  for (const k of [-1, 1]) {
-    add(k * 24, 0, 23, 122, 34, 16.7, { seed: 920 + k, trim: [1.4, 0.8, 0.3, 2] });
-    add(k * 21, 0, 17, 24, 30, 160, { seed: 930 + k, trim: [...gold, 1] });
-  }
-  add(0, 0, 71, 21, 35, 138.7, { lit: 0.75, trim: [...gold, 1] });
-  add(0, 0, 32, 112, 32, 159.7, { trim: [1.4, 0.8, 0.3, 2] });
-  add(0, 0, 25, 34, 26, 271.7, { trim: [...gold, 2] });
-  for (const k of [-1, 1]) { // 分叉
-    add(k * 9, 0, 6.4, 30, 17, 305.7, { lit: 0.8, trim: [...gold, 2] });
-    add(k * 9.6, 0, 3.6, 17, 10, 335.7, { lit: 0.9, trim: [...gold, 2] });
-  }
-  scene.add(B.mesh(on));
-
-  const b = new Builder(), glow = { glow: [3.0, 1.7, 0.6] };
-  b.rod([0, 305, 0], [0, 332, 0], 1.3, { color: [0.6, 0.55, 0.5], glow: [0.9, 0.5, 0.2] });
-  b.rod([0, 332, 0], [0, 378, 0], 0.45, { color: [0.6, 0.6, 0.65], glow: [0.8, 0.5, 0.25] });
-  for (const k of [-1, 1]) b.rod([k * 9.6, 352, 0], [k * 9.6, 361, 0], 0.4, glow);
-  b.box(12, 1, 18, 0, 306.2, 0, glow);
-  for (const z of [-16.4, 16.4]) b.box(1.0, 108, 0.5, 0, 214, z, { glow: [1.5, 0.85, 0.3] });
-  // 立面細節：垂直肋、機械層、斜撐
-  const rib = { color: [0.42, 0.38, 0.36] };
-  for (const z of [-1, 1]) {
-    for (const x of [-12, -8, -4, 4, 8, 12]) b.box(0.5, 111, 0.7, x, 215, z * 16.2, rib);
-    for (const k of [-1, 1]) for (const x of [-7, -2.5, 2.5, 7]) b.box(0.5, 121, 0.7, k * 24 + x, 77, z * 17.2, rib);
-    for (const y of [139, 160, 184, 228, 271]) b.box(y < 165 ? 72 : y < 190 ? 60 : 34, 0.8, 1, 0, y, z * 17.6, { color: [0.3, 0.27, 0.26], glow: [0.9, 0.5, 0.18] });
-    b.rod([-12.5, 124, z * 14], [0, 138, z * 14], 0.9, rib); b.rod([12.5, 124, z * 14], [0, 138, z * 14], 0.9, rib);
-  }
-  for (let k = 0; k < 6; k++) b.box(5 - k * 0.6, 0.5, 5 - k * 0.6, 0, 308 + k * 4.4, 0, { color: [0.5, 0.45, 0.4], glow: [1.4, 0.8, 0.3] });
-  const m = b.mesh(propMaterial(on));
-  m.position.copy(TOWER); m.rotation.y = yaw; scene.add(m);
-  points.add([TOWER.x, 379, TOWER.z], [3.2, 0.16, 0.1], 13, [0, 0, 0, -2.2]);
-  for (const k of [-1, 1]) { const [x, z] = W(k * 9.6, 0); points.add([x, 361, z], [2.6, 0.2, 0.1], 8, [0, 0, 0, -1.7]); }
-  local.add([TOWER.x, 318, TOWER.z - 12], [0.42, 0.23, 0.08], 95);
-  local.add([TOWER.x, 24, TOWER.z - 34], [0.40, 0.2, 0.07], 90);
-  scene.add(local.mesh(pointMaterial(gain)));
-
-  // 塔頂探照燈：緩慢掃動的淡光柱
-  const beamMat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uGain: gain },
-    vertexShader: `varying vec2 vUv; varying vec3 vN,vV; void main(){ vUv=uv; vec4 p=modelViewMatrix*vec4(position,1.); vN=normalize(normalMatrix*normal); vV=normalize(-p.xyz); gl_Position=projectionMatrix*p; }`,
-    fragmentShader: `uniform float uGain; varying vec2 vUv; varying vec3 vN,vV; void main(){ float e=pow(abs(dot(normalize(vN),normalize(vV))),2.5); float k=1.-vUv.y; gl_FragColor=vec4(vec3(1.,.72,.42)*e*exp(-k*3.2)*smoothstep(0.,.03,k)*.16*uGain,1.); }`,
-  });
-  const beams = [-1, 1].map((k) => {
-    const g = new THREE.CylinderGeometry(0.8, 17, 420, 28, 1, true).translate(0, -210, 0).rotateX(Math.PI);
-    const b2 = new THREE.Mesh(g, beamMat); b2.position.set(TOWER.x + k * 6, 322, TOWER.z); b2.renderOrder = 6; scene.add(b2); return b2;
-  });
-  return (t, w) => { // 30 秒起由下往上逐層點燈
-    on.value = THREE.MathUtils.smoothstep(t, 30.2, 34.2) * 1.02;
-    gain.value = THREE.MathUtils.smoothstep(t, 33.4, 35.2);
-    beams.forEach((q, i) => { q.visible = gain.value > 0; q.rotation.z = (i ? -1 : 1) * (0.34 + 0.16 * Math.sin(w * 0.32 + i)); q.rotation.x = 0.18 * Math.sin(w * 0.27 + i * 2); });
-  };
-}
+import { WHEEL } from './path.js';
 
 // ---------- 船 ----------
 function boat({ L, W, H, decks, hull, strip, windows, bulbs = 0, cargo = false }, seed) {

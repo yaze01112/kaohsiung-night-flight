@@ -12,6 +12,25 @@ const LED = /* glsl */ `
     return (k*(.40+.75*w)*(1.-.6*sweep)+vec3(1.25,.62,.20)*sweep*.55)*.62;
   }`;
 
+export const ROOM = /* glsl */ `
+    vec3 room(vec3 p, vec3 rd, vec3 n, float H, float D, float gain){ // 視差室內：樓板、天花燈列、背牆、柱
+      #ifdef FLATWALL
+        float qa=atan(n.z,n.x);
+      #else
+        float qa=floor(atan(n.z,n.x)/.2617994+.5)*.2617994;
+      #endif
+      vec3 nh=vec3(cos(qa),0.,sin(qa)), T=vec3(nh.z,0.,-nh.x); float y=p.y-1.7, fl=floor(y/H); y-=fl*H;
+      float slab=smoothstep(H-.62,H-.56,y); float dn=max(dot(rd,-nh),.06), ty=rd.y>0.?(H-.6-min(y,H-.61))/rd.y:-y/min(rd.y,-1e-4), tb=D/dn, t=min(ty,tb);
+      float s=dot(p,T)+dot(rd,T)*t, z=dn*t, h=y+rd.y*t, seg=floor(s/7.), r=hash2(vec2(seg,fl*3.+floor(T.x*4.))), r2=hash1(r*91.7);
+      vec3 tone=mix(vec3(1.,.60,.27),vec3(.92,.86,.74),step(.72,r2)); float on=step(ROOM_OFF,r)*(.35+.65*r2)*gain;
+      vec3 c;
+      if(ty<tb&&rd.y>0.){ float a=smoothstep(.10,.05,abs(fract(z/1.7)-.5)*1.7)*step(.16,abs(fract(s/2.4)-.5)); c=tone*(.10+2.0*a); }
+      else if(ty<tb) c=tone*(.10+.10*smoothstep(3.,.0,z))*(.8+.2*step(.5,fract(s*.4)));
+      else { float col=smoothstep(.34,.30,abs(fract(s/7.)-.5)*7.*.35); c=tone*(.20+.30*h/H)*(.55+.45*hash2(floor(vec2(s/1.75,fl))))*(1.-.65*col); c*=1.-.8*step(h,.95+.3*hash1(floor(s/.8)))*step(.55,hash1(floor(s/.8)+fl)); }
+      return mix(c*on+vec3(.006,.007,.011),vec3(.020,.021,.027),slab);
+    }
+`;
+
 export const latticeMaterial = (a, period = 24) => new THREE.ShaderMaterial({
   uniforms: uni({ uA: { value: a }, uP: { value: period } }), side: THREE.DoubleSide,
   vertexShader: `attribute vec2 aC; attribute vec2 aK; varying vec2 vC,vK; varying vec3 vN,vW; void main(){ vC=aC; vK=aK; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
@@ -30,21 +49,11 @@ export const latticeMaterial = (a, period = 24) => new THREE.ShaderMaterial({
 });
 
 export const skinMaterial = (a, mode, period = 24) => new THREE.ShaderMaterial({ // mode：0 塔樓玻璃、1 屋頂板、2 大廳帷幕
-  uniforms: uni({ uA: { value: a }, uP: { value: period } }), side: THREE.DoubleSide, defines: { MODE: mode },
+  uniforms: uni({ uA: { value: a }, uP: { value: period } }), side: THREE.DoubleSide, defines: { MODE: mode, ROOM_OFF: mode === 2 ? '.10' : '.30' },
   vertexShader: `varying vec2 vUv; varying vec3 vN,vW; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
   fragmentShader: ATMOS + LED + /* glsl */ `
     uniform float uA; varying vec2 vUv; varying vec3 vN,vW;
-    vec3 room(vec3 p, vec3 rd, vec3 n, float H, float D, float gain){ // 視差室內：樓板、天花燈列、背牆、柱
-      float qa=floor(atan(n.z,n.x)/.2617994+.5)*.2617994; vec3 nh=vec3(cos(qa),0.,sin(qa)), T=vec3(nh.z,0.,-nh.x); float y=p.y-1.7, fl=floor(y/H); y-=fl*H;
-      float slab=smoothstep(H-.62,H-.56,y); float dn=max(dot(rd,-nh),.06), ty=rd.y>0.?(H-.6-min(y,H-.61))/rd.y:-y/min(rd.y,-1e-4), tb=D/dn, t=min(ty,tb);
-      float s=dot(p,T)+dot(rd,T)*t, z=dn*t, h=y+rd.y*t, seg=floor(s/7.), r=hash2(vec2(seg,fl*3.+floor(T.x*4.))), r2=hash1(r*91.7);
-      vec3 tone=mix(vec3(1.,.60,.27),vec3(.92,.86,.74),step(.72,r2)); float on=step(MODE==2?.10:.30,r)*(.35+.65*r2)*gain;
-      vec3 c;
-      if(ty<tb&&rd.y>0.){ float a=smoothstep(.10,.05,abs(fract(z/1.7)-.5)*1.7)*step(.16,abs(fract(s/2.4)-.5)); c=tone*(.10+2.0*a); }
-      else if(ty<tb) c=tone*(.10+.10*smoothstep(3.,.0,z))*(.8+.2*step(.5,fract(s*.4)));
-      else { float col=smoothstep(.34,.30,abs(fract(s/7.)-.5)*7.*.35); c=tone*(.20+.30*h/H)*(.55+.45*hash2(floor(vec2(s/1.75,fl))))*(1.-.65*col); c*=1.-.8*step(h,.95+.3*hash1(floor(s/.8)))*step(.55,hash1(floor(s/.8)+fl)); }
-      return mix(c*on+vec3(.006,.007,.011),vec3(.020,.021,.027),slab);
-    }
+    ${ROOM}
     void main(){
       vec3 v=normalize(cameraPosition-vW), n=normalize(vN); bool back=dot(n,v)<0.; if(back) n=-n;
       vec3 c; float fr=.045+.75*pow(1.-max(dot(n,v),0.),4.);

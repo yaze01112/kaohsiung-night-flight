@@ -61,7 +61,8 @@ export function buildWater(scene) {
           float along=dot(s,vh), across=dot(s,vec2(-vh.y,vh.x));
           vec2 uv=vUv.xy/vUv.w;
           float j=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))+uTime*37.7);
-          float sig=sqrt(var), el=V.y; vec3 r=vec3(0.); float w=0.;
+          float high=smoothstep(35.,110.,cameraPosition.y), sig=sqrt(var)*mix(1.,.62,high), el=V.y; // 高空俯看時收斂散射，天際線倒影才成形
+          vec3 r=vec3(0.); float w=0.;
           for(int i=0;i<16;i++){
             if(float(i)>=uTaps) break;
             float k=((float(i)+j)/uTaps-.5)*2., g=exp(-k*k*2.2);
@@ -78,7 +79,7 @@ export function buildWater(scene) {
           float F=.02+.98*pow(1.-min(ct,1.),5.);
           float shore=24.-abs(vW.x-riverX(vW.z)); float river=step(${'-604.'},vW.z);
           vec3 body=vec3(.0022,.0075,.0098)+vec3(.030,.017,.006)*exp(-max(shore,0.)*.35)*river; // 水體色，近岸被路燈打亮
-          vec3 c=body*(1.-F)+r*mix(F,1.,.05)*1.12;
+          vec3 c=body*(1.-F)+r*mix(F,1.,.05+.33*high)*(1.12+1.3*high);
           // 路燈直接在碎波上的閃光
           vec3 n=normalize(vec3(s.x,1.,s.y)), dif=vec3(0.), sp=vec3(0.);
           if(d<90.) streetLight(vW,n,V,.012,dif,sp);
